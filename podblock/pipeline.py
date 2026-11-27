@@ -17,7 +17,7 @@ import numpy as np
 from .breaks import MAX_BREAK_SEC, SHORT_BLOCK_SEC, classify_bumpers
 from .feed import Episode, Feed, download, fetch_feed
 from .fingerprint import Fingerprint, FingerprintConfig, fingerprint_file, frames_to_seconds, loudness_file
-from .matcher import MatchParams, common_runs
+from .matcher import MatchParams, common_runs, self_runs
 from .outro import music_bed_outro
 from .report import MIN_SECTION_SEC, build_sections, skipped
 from .store import BUMPER, BUMPER_IN, BUMPER_OUT, IGNORED, KEPT, SegmentMatch, Store, transaction
@@ -218,9 +218,10 @@ def find_common_blocks(store: Store, episode_ids: list[int], params: MatchParams
                        timer: Timer | None = None) -> int:
     """Compare each episode with its comparison set and store new common blocks.
 
-    Returns how many blocks were added. With `only_among_given`, the given
-    episodes are only compared with each other; episodes in `skip` are never
-    compared with. `timer` is told how long each step takes, as `repeats.*`.
+    Each given episode is also compared with itself, for ads it plays more
+    than once that no other episode carries. Returns how many blocks were
+    added. With `only_among_given`, the given episodes are only compared with
+    each other; episodes in `skip` are never compared with. `timer` is told how long each step takes, as `repeats.*`.
     """
     timer = timer or Timer()
     fps: dict[int, Fingerprint] = {}
@@ -231,11 +232,12 @@ def find_common_blocks(store: Store, episode_ids: list[int], params: MatchParams
         return fps[ep_id]
 
     targets = set(episode_ids)
-    pairs = set()
+    pairs = {(ep_id, ep_id) for ep_id in episode_ids}  # each episode against itself: ads it plays twice
     for ep_id in episode_ids:
         for other_id in comparison_set(store, ep_id, same, other, targets if only_among_given else None, skip):
             pairs.add(tuple(sorted((ep_id, other_id))))
     involved = targets | {e for pair in pairs for e in pair}
+    cross = sum(a != b for a, b in pairs)
 
     todo = [pair for pair in sorted(pairs) if not store.was_compared(*pair)]
     with timer("repeats.load", count=0) as step:  # the rest are loaded as rescans need them
@@ -246,12 +248,16 @@ def find_common_blocks(store: Store, episode_ids: list[int], params: MatchParams
     with timer("repeats.compare", count=len(todo)) as step:
         for a_id, b_id in todo:
             fa, fb = load(a_id), load(b_id)
-            runs = common_runs(fa.hashes, fa.times, fb.hashes, fb.times, params)
-            log.info("episodes %d vs %d: %d shared blocks", a_id, b_id, len(runs))
+            if a_id == b_id:
+                runs = self_runs(fa.hashes, fa.times, params)
+                log.info("episode %d: %d blocks played twice", a_id, len(runs))
+            else:
+                runs = common_runs(fa.hashes, fa.times, fb.hashes, fb.times, params)
+                log.info("episodes %d vs %d: %d shared blocks", a_id, b_id, len(runs))
             for r in runs:
                 candidates.append((a_id, frames_to_seconds(r.a_start), frames_to_seconds(r.a_end), r.hits))
             store.mark_compared(a_id, b_id)
-        step["detail"] = {"pairs": len(pairs), "candidates": len(candidates)}
+        step["detail"] = {"pairs": cross, "self": len(pairs) - cross, "candidates": len(candidates)}
 
     # Longest first, so a long shared block is stored whole and the shorter
     # pieces of it found in other pairs are recognised as already known.

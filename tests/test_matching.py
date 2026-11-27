@@ -5,8 +5,8 @@ import numpy as np
 import pytest
 
 from podblock.fingerprint import FingerprintConfig, decode_audio, fingerprint_samples, frames_to_seconds
-from podblock.matcher import MatchParams, common_runs
-from podblock.pipeline import _cut_points
+from podblock.matcher import MatchParams, common_runs, self_runs
+from podblock.pipeline import Paths, _cut_points, find_common_blocks
 from podblock.store import Store
 
 CONFIG = FingerprintConfig()
@@ -121,6 +121,43 @@ def test_scan_finds_every_repeat_of_a_block(tmp_path, jingle):
 
     assert [m.segment_id for m in matches] == [seg_id, seg_id]
     assert [round(m.start) for m in matches] == pytest.approx([30, 130], abs=2)
+
+
+def test_finds_audio_played_twice_in_one_episode(jingle):
+    fa = fingerprint(episode([fake_audio(30, 11), jingle, fake_audio(80, 12), jingle, fake_audio(20, 13)]))
+
+    runs = self_runs(fa.hashes, fa.times, MatchParams())
+
+    assert len(runs) == 1
+    assert frames_to_seconds(runs[0].a_start) == pytest.approx(30, abs=2)
+    assert frames_to_seconds(runs[0].a_end) == pytest.approx(70, abs=2)
+    assert frames_to_seconds(runs[0].b_start) == pytest.approx(150, abs=2)
+
+
+def test_one_episode_with_nothing_repeated_matches_nothing_in_itself():
+    fa = fingerprint(fake_audio(180, 14))
+    assert self_runs(fa.hashes, fa.times, MatchParams()) == []
+
+
+def test_looped_music_bed_is_not_a_repeat():
+    loop = fake_audio(12, 15)
+    fa = fingerprint(episode([fake_audio(30, 16), *[loop] * 8, fake_audio(30, 17)]))
+    assert self_runs(fa.hashes, fa.times, MatchParams()) == []
+
+
+def test_single_episode_gets_a_block_for_an_ad_it_plays_twice(tmp_path, jingle):
+    store = Store(tmp_path / "db.sqlite")
+    fp = fingerprint(episode([fake_audio(30, 18), jingle, fake_audio(80, 19), jingle, fake_audio(20, 20)]))
+    fp_path = Paths(tmp_path).fingerprint("ep", CONFIG)
+    fp.save(fp_path)
+    ep_id = store.upsert_episode("ep", fingerprint_path=str(fp_path), duration=fp.duration)
+
+    assert find_common_blocks(store, [ep_id], MatchParams()) == 1
+    found = sorted((round(m.start), round(m.end)) for m in store.occurrences_for_episode(ep_id))
+    assert found == [(pytest.approx(30, abs=2), pytest.approx(70, abs=2)),
+                     (pytest.approx(150, abs=2), pytest.approx(190, abs=2))]
+    assert store.was_compared(ep_id, ep_id)
+    assert find_common_blocks(store, [ep_id], MatchParams()) == 0  # not compared again
 
 
 def test_cut_points_keep_pieces_long_enough():

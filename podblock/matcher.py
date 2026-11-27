@@ -168,3 +168,22 @@ def common_runs(
     """Shared stretches between fingerprint A and fingerprint B."""
     ia, ib = match_hashes(h_a, h_b, params.max_hash_occurrences)
     return find_runs(t_a[ia], t_b[ib], params)
+
+
+SELF_MIN_GAP_SEC = 10.0  # copies of one stretch of audio closer than this are one copy
+
+
+def self_runs(h: np.ndarray, t: np.ndarray, params: MatchParams,
+              min_gap_sec: float = SELF_MIN_GAP_SEC) -> list[Run]:
+    """Stretches of one fingerprint that play again later in it.
+
+    Each run's A side is the earlier copy and its B side the later one. Every
+    hash matches itself at offset 0, so only later copies at least
+    `min_gap_sec` on count. A run whose copies overlap is a loop (a music bed
+    matching itself a few bars on) rather than audio played twice, so it is
+    dropped.
+    """
+    ia, ib = match_hashes(h, h, params.max_hash_occurrences)
+    ta, tb = t[ia].astype(np.int64), t[ib].astype(np.int64)
+    later = tb - ta >= seconds_to_frames(min_gap_sec)
+    return [r for r in find_runs(ta[later], tb[later], params) if r.a_end <= r.b_start]
