@@ -128,6 +128,9 @@ fingerprint, so it needs no audio.
    hashes from the same audio all sit at one time offset. Runs of densely
    matched seconds at least 1.5 s long are shared audio. Runs under 10 s
    must turn up at least 3 times to be kept.
+   - Each new episode is also compared with itself, for ads it plays twice
+     that no other episode carries. Copies must be at least 10 s apart and
+     must not overlap, so a music bed looping under talk doesn't count.
 3. **Store.** Each shared run becomes a block, unless stored blocks already
    cover it. Long blocks are split where other episodes match only part of
    them (an ad break splits into single ads), and slivers that always play
