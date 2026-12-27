@@ -76,8 +76,7 @@ def classify_bumpers(store: Store) -> BumperTags:
     opening, closing = Counter(), Counter()
     edge_episodes: dict[int, set[int]] = {}
 
-    for ep_id in store.episodes_with_occurrences():
-        matches = store.occurrences_for_episode(ep_id)
+    for ep_id, matches in store.matches_by_episode():
         for m in matches:
             lengths.setdefault(m.segment_id, []).append(m.end - m.start)
         for group in _groups(matches):
@@ -91,7 +90,7 @@ def classify_bumpers(store: Store) -> BumperTags:
                 closing[m.segment_id] += 1
                 edge_episodes.setdefault(m.segment_id, set()).add(ep_id)
 
-    block_length = {r["id"]: r["duration"] for r in store.segment_summary()}
+    block_length = {r["id"]: r["source_end"] - r["source_start"] for r in store.segments()}
     tags = BumperTags({}, set())
     for seg_id, seen in lengths.items():
         if block_length[seg_id] > MAX_BUMPER_SEC or sorted(seen)[len(seen) // 2] >= SHORT_BLOCK_SEC:

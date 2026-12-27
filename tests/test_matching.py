@@ -201,3 +201,16 @@ def test_old_hand_types_for_every_podcast_go_back_to_automatic(tmp_path):
     assert [store.segment(b)["type"] for b in blocks] == ["repeated", "repeated", "repeated", "ignored"]
     assert store.hand_typed() == {blocks[-1]}
     assert store.segment(blocks[0])["by_hand"] == 0
+
+
+def test_landmark_slices_keep_anchor_order_and_fan_out():
+    from podblock.fingerprint import landmark_hashes
+
+    # Same frame, six valid successors, then one beyond the time window.
+    t = np.array([0, 0, 1, 2, 3, 4, 5, 6, 80])
+    f = np.full(len(t), 12)
+    hashes, anchors = landmark_hashes(t, f, band=1)
+    expected = [(start, end - start) for k in range(1, len(t))
+                for start, end in zip(t[:-k], t[k:], strict=True) if 1 <= end - start <= 5]
+    assert anchors.tolist() == [start for start, _ in expected]
+    assert hashes.tolist() == [(1 << 23) | (12 << 14) | (128 << 6) | dt for _, dt in expected]
