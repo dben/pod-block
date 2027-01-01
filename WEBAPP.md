@@ -414,7 +414,8 @@ in preview and may change.
   reading on for a show, and it all counts against that plan. ChatGPT's
   [usage settings](https://chatgpt.com/settings/usage) show it. At the plan's
   limit, reading stops for an hour at a time.
-- **The model.** Picked on the Account page from those the account has.
+- **The model.** The account's newest Luna to begin with, a light model, as
+  finding ads doesn't take a bigger one. The Account page has the rest.
 - **Where it's kept.** In `chatgpt.json` in the data folder, which only the
   app's user can read. Anyone with that file can use the plan through it, so
   leave it out of backups others can read; without it, you sign in again.

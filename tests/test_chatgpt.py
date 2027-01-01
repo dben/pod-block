@@ -23,6 +23,7 @@ from podblock.app.db import connect
 from podblock.web.app import create_app
 
 KEY, OTHER_KEY = (rsa.generate_private_key(public_exponent=65537, key_size=2048) for _ in range(2))
+LUNA = "gpt-6-luna"
 SECRETS = ("access-", "refresh-", "verifier")
 
 
@@ -68,7 +69,7 @@ class OpenAI:
         self.errors = {}  # what an address answers instead
         self.answers = []  # to /responses, in turn
         self.models = [{"slug": "big", "display_name": "Big", "visibility": "list"},
-                       {"slug": chatgpt.TRIED, "display_name": "Tried", "visibility": "list"},
+                       {"slug": LUNA, "display_name": "Luna", "visibility": "list"},
                        {"slug": "secret", "display_name": "Secret", "visibility": "hide"}]
         monkeypatch.setattr(chatgpt.requests, "get", self.get)
         monkeypatch.setattr(chatgpt.requests, "post", self.post)
@@ -149,8 +150,8 @@ def test_signing_in_registers_once_and_keeps_the_tokens_in_a_file_of_its_own(ope
     assert first["ext_agent_host_id"].startswith("urn:uuid:") and first["code_challenge_method"] == "S256"
     assert PLAN in first["scope"] and first["resource"] == chatgpt.API
     found = chatgpt.status(tmp_path)
-    assert found == {"signed_in": True, "ended": False, "email": "user-1@example.com", "model": chatgpt.TRIED,
-                     "models": [{"slug": "big", "name": "Big"}, {"slug": chatgpt.TRIED, "name": "Tried"}],
+    assert found == {"signed_in": True, "ended": False, "email": "user-1@example.com", "model": LUNA,
+                     "models": [{"slug": "big", "name": "Big"}, {"slug": LUNA, "name": "Luna"}],
                      "problem": None}
     assert chatgpt.access_token(tmp_path) == "access-1"
     if os.name == "posix":
@@ -166,6 +167,18 @@ def test_signing_in_registers_once_and_keeps_the_tokens_in_a_file_of_its_own(ope
     assert again["client_id"] == "oaiapp_user-1" and "agent_name_hint" not in again
     assert again["ext_agent_host_id"] == first["ext_agent_host_id"] and again["login_hint"] == "user-1@example.com"
     assert again["state"] != first["state"] and again["nonce"] != first["nonce"]
+
+
+def test_the_newest_light_model_is_picked_until_another_is(openai, tmp_path):
+    openai.models.append({"slug": "gpt-5.6-luna", "visibility": "list"})
+    sign_in(openai, tmp_path)
+    assert chatgpt.status(tmp_path)["model"] == LUNA
+    assert chatgpt.choose(tmp_path, "big")
+    sign_in(openai, tmp_path)
+    assert chatgpt.status(tmp_path)["model"] == "big"  # signing in again leaves it be
+    openai.models = [{"slug": "other", "visibility": "list"}, {"slug": "another", "visibility": "list"}]
+    sign_in(openai, tmp_path)
+    assert chatgpt.status(tmp_path)["model"] == "other"  # no light one, nor the one picked
 
 
 def test_another_account_has_to_be_asked_for(openai, tmp_path):
@@ -274,13 +287,13 @@ def test_a_question_is_asked_with_no_tools_and_nothing_stored(openai, tmp_path):
     openai.answers = [Reply(lines=events({"type": "response.output_text.done", "text": "Let me see."}) + done(
         '{"ads": []}', input_tokens=10, output_tokens=5, output_tokens_details={"reasoning_tokens": 2}))]
     model = llm.ChatGPT(tmp_path)
-    assert model.name == f"chatgpt {chatgpt.TRIED} low"
+    assert model.name == f"chatgpt {LUNA} low"
     found = model.ask("Find ads", "the words", {"type": "object"})
     assert found.text == '{"ads": []}'  # the last thing it said
     assert found.usage == {"input": 10, "output": 5, "cached": 0, "reasoning": 2}
     token, body = openai.forms[-1]
     assert token == "Bearer access-1" and body == {
-        "model": chatgpt.TRIED, "instructions": "Find ads", "input": [{"role": "user", "content": "the words"}],
+        "model": LUNA, "instructions": "Find ads", "input": [{"role": "user", "content": "the words"}],
         "text": {"format": {"type": "json_schema", "name": "answer", "strict": True, "schema": {"type": "object"}}},
         "reasoning": {"effort": "low"}, "store": False, "stream": True}
 
@@ -327,7 +340,7 @@ def test_it_is_the_model_to_ask_only_once_signed_in(openai, tmp_path):
     with pytest.raises(llm.ModelError, match="signed in"):
         llm.backend("chatgpt", data_dir=tmp_path)
     sign_in(openai, tmp_path)
-    assert reading.available(settings) and llm.configured(settings).name == f"chatgpt {chatgpt.TRIED} low"
+    assert reading.available(settings) and llm.configured(settings).name == f"chatgpt {LUNA} low"
     settings.llm_model, settings.llm_effort = "big", "high"
     assert llm.configured(settings).name == "chatgpt big high"
     settings.llm = None

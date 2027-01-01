@@ -56,7 +56,7 @@ ELSEWHERE = f"http://127.0.0.1:51455{CALLBACK}"  # nothing listens there: its ad
 PENDING_SEC = 15 * 60.0  # how long a sign-in may take
 EARLY = 5 * 60.0  # refresh an access token this long before it runs out (they last an hour)
 TIMEOUT = 30
-TRIED = "gpt-6.3-astra"  # the model finding ads was tested with: picked when the account has it
+LIGHT = "luna"  # in the names of the light models, which finding ads needs no more than: the newest is picked
 ENDED = {"invalid_grant", "invalid_refresh_token", "token_expired", "refresh_token_expired",
          "refresh_token_invalidated", "refresh_token_reused"}  # refreshing again won't help
 
@@ -289,7 +289,7 @@ def refresh_models(data_dir: Path) -> None:
         kept = _read(data_dir)
         kept["models"] = found
         if slugs and kept.get("model") not in slugs:
-            kept["model"] = TRIED if TRIED in slugs else slugs[0]
+            kept["model"] = next((s for s in slugs if LIGHT in s), slugs[0])  # they come newest first
         _write(data_dir, kept)
 
 
