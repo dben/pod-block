@@ -1,6 +1,6 @@
 """Asking a language model for an answer in a fixed JSON shape, for finding ads (ads.py).
 
-Two ways to reach one, each with `name`, which says what answers, and `ask`:
+Three ways to reach one, each with `name`, which says what answers, and `ask`:
 
 - `Codex` runs the Codex CLI (`codex exec`), signed in as whoever runs it. It
   is a coding agent, and a transcript is anyone's text, so it is given nothing
@@ -8,12 +8,14 @@ Two ways to reach one, each with `name`, which says what answers, and `ask`:
   apps and plugins turned off, none of the user's own settings, and only the
   environment it needs to run. An answer that used a tool anyway is refused.
 - `Endpoint` posts to any OpenAI-compatible server's /chat/completions.
+- `ChatGPT` asks OpenAI on the plan of whoever signed in (chatgpt.py). It is
+  given no tools at all.
 
 Another way needs only the same two, and a name in `BACKENDS`. `configured`
 makes the one the settings name.
 
-Neither reads or keeps a login: Codex finds its own, and the endpoint's key
-comes from the environment.
+None of them keeps a login: Codex finds its own, the endpoint's key comes from
+the environment, and chatgpt.py looks after ChatGPT's.
 """
 
 from __future__ import annotations
@@ -29,9 +31,11 @@ from pathlib import Path
 
 import requests
 
+from . import chatgpt
 from .config import BACKENDS, Settings
 
-__all__ = ["BACKENDS", "Answer", "Cached", "Codex", "Endpoint", "LimitReached", "ModelError", "backend", "configured"]
+__all__ = ["BACKENDS", "Answer", "Cached", "ChatGPT", "Codex", "Endpoint", "LimitReached", "ModelError", "backend",
+           "configured", "ready"]
 
 TIMEOUT = 900  # seconds to wait for an answer
 CODEX_OFF = ("shell_tool", "view_image", "apps", "plugins", "hooks", "goals", "multi_agent", "image_generation",
@@ -161,18 +165,125 @@ class Endpoint:
             "reasoning": (used.get("completion_tokens_details") or {}).get("reasoning_tokens", 0)} if used else {})
 
 
-def backend(name: str, model: str | None = None, effort: str | None = None) -> Codex | Endpoint:
-    """The one a command names."""
+class ChatGPT:
+    """The Responses API, on the plan of the ChatGPT account signed in to."""
+
+    def __init__(self, data_dir: Path, model: str | None = None, effort: str | None = None):
+        self.data_dir, self.effort = data_dir, effort or "low"  # low found the ads as well as anything needs
+        self.model = model or chatgpt.status(data_dir)["model"]
+        self.name = f"chatgpt {self.model} {self.effort}"
+
+    def ask(self, instructions: str, text: str, schema: dict) -> Answer:
+        try:
+            token = chatgpt.access_token(self.data_dir)
+            if not self.model:
+                chatgpt.refresh_models(self.data_dir)  # they couldn't be listed at sign-in
+                self.model = chatgpt.status(self.data_dir)["model"]
+                if not self.model:
+                    raise ModelError("the ChatGPT account has no model to ask")
+            body = {"model": self.model, "instructions": instructions, "input": [{"role": "user", "content": text}],
+                    "text": {"format": {"type": "json_schema", "name": "answer", "strict": True, "schema": schema}},
+                    "reasoning": {"effort": self.effort}, "store": False, "stream": True}
+            resp = self._post(body, token)
+            if resp.status_code == 401:  # ended sooner than it said: once more, with a new one
+                resp.close()
+                resp = self._post(body, chatgpt.access_token(self.data_dir, refused=token))
+            with resp:
+                if resp.status_code != 200:
+                    raise self._refused(resp)
+                return self._read(resp)
+        except (chatgpt.SignedOut, chatgpt.Unreachable) as e:
+            raise ModelError(str(e)) from None
+        except requests.RequestException as e:
+            raise ModelError(f"couldn't ask ChatGPT: {type(e).__name__}") from None
+
+    @staticmethod
+    def _post(body: dict, token: str) -> requests.Response:
+        return requests.post(f"{chatgpt.API}/responses", json=body, stream=True, timeout=(10, TIMEOUT),
+                             allow_redirects=False, headers={"Authorization": f"Bearer {token}"})
+
+    @staticmethod
+    def _failed(error: dict, status: int | None = None) -> ModelError:
+        code = str(error.get("code") or "")
+        if status == 429 or code == "subscription_sharing_usage_limit_exceeded":
+            return LimitReached("the ChatGPT plan's usage limit, or pod-block's share of it, is reached")
+        if code == "subscription_sharing_user_not_eligible":
+            return ModelError("this ChatGPT account can't be used by other apps")
+        why = " ".join(str(error.get("message") or code or "no reason given").split())[:300]
+        return ModelError(f"ChatGPT didn't answer: {why}" + (f" ({status})" if status else ""))
+
+    def _refused(self, resp: requests.Response) -> ModelError:
+        try:
+            said = resp.json()
+        except ValueError:
+            said = {}
+        said = said if isinstance(said, dict) else {}
+        error = said.get("error")
+        return self._failed(error if isinstance(error, dict) else {"message": error or said.get("detail")},
+                            resp.status_code)
+
+    def _read(self, resp: requests.Response) -> Answer:
+        """The answer, from the stream of events it comes as. Only `response.completed` says it is whole."""
+        said, parts, started = "", [], time.monotonic()
+        for line in resp.iter_lines():
+            if time.monotonic() - started > TIMEOUT:
+                raise ModelError(f"ChatGPT gave no answer in {TIMEOUT} seconds")
+            if not line.startswith(b"data:") or line[5:].strip() == b"[DONE]":
+                continue
+            try:
+                event = json.loads(line[5:])
+            except ValueError:
+                continue
+            kind, about = event.get("type"), event.get("response") or {}
+            if kind == "response.output_text.delta":
+                parts.append(event.get("delta") or "")
+            elif kind == "response.output_text.done":
+                said, parts = event.get("text") or "".join(parts), []  # the last is the answer, if it said more first
+            elif kind in ("response.refusal.delta", "response.refusal.done"):
+                raise ModelError("the model gave no answer: it refused")
+            elif kind == "error":
+                raise self._failed(event.get("error") or event)
+            elif kind == "response.failed":
+                raise self._failed(about.get("error") or {})
+            elif kind == "response.incomplete":
+                why = (about.get("incomplete_details") or {}).get("reason") or "no reason given"
+                raise ModelError(f"ChatGPT stopped part way through its answer ({why})")
+            elif kind == "response.completed":
+                text = said or "".join(parts)
+                if not text:
+                    raise ModelError("the model gave no answer")
+                used = about.get("usage") or {}
+                return Answer(text, {
+                    "input": used.get("input_tokens", 0), "output": used.get("output_tokens", 0),
+                    "cached": (used.get("input_tokens_details") or {}).get("cached_tokens", 0),
+                    "reasoning": (used.get("output_tokens_details") or {}).get("reasoning_tokens", 0)} if used else {})
+        raise ModelError("ChatGPT stopped part way through its answer")
+
+
+def backend(name: str, model: str | None = None, effort: str | None = None,
+            data_dir: Path | None = None) -> Codex | Endpoint | ChatGPT:
+    """The one a command names. `data_dir` is where the ChatGPT sign-in is."""
+    if name == "chatgpt":
+        if data_dir is None or not chatgpt.connected(data_dir):
+            raise ModelError("nobody is signed in to ChatGPT; the admin can on the web app's Account page")
+        return ChatGPT(data_dir, model, effort)
     return Codex(model, effort) if name == "codex" else Endpoint.from_env(model)
 
 
-def configured(settings: Settings) -> Codex | Endpoint:
+def ready(settings: Settings) -> bool:
+    """Whether there is a model to ask: one is set, and signed in to if it is ChatGPT."""
+    return bool(settings.llm) and (settings.llm != "chatgpt" or chatgpt.connected(settings.data_dir))
+
+
+def configured(settings: Settings) -> Codex | Endpoint | ChatGPT:
     """The one the app's settings name (`PODBLOCK_LLM`)."""
+    if settings.llm == "chatgpt" and ready(settings):
+        return ChatGPT(settings.data_dir, settings.llm_model, settings.llm_effort)
     if settings.llm == "codex":
         return Codex(settings.llm_model, settings.llm_effort)
     if settings.llm == "endpoint" and settings.llm_url and settings.llm_model:
         return Endpoint(settings.llm_url, settings.llm_model, settings.llm_key)
-    raise ModelError("no language model is set (PODBLOCK_LLM)")
+    raise ModelError("no language model is set (PODBLOCK_LLM, or ChatGPT on the Account page)")
 
 
 class Cached:

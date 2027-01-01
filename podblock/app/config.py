@@ -9,7 +9,7 @@ from pathlib import Path
 from .media import Media
 
 JOBS = ("process", "threads", "none")
-BACKENDS = ("codex", "endpoint")  # the ways to reach a language model (llm.py)
+BACKENDS = ("codex", "endpoint", "chatgpt")  # the ways to reach a language model (llm.py)
 
 
 def _choice(name: str, choices: tuple[str, ...]) -> str:
@@ -20,11 +20,12 @@ def _choice(name: str, choices: tuple[str, ...]) -> str:
 
 
 def _llm() -> str | None:
-    """Which language model to ask, if any: as named, or an endpoint when one is all set up."""
+    """Which language model to ask, if any: as named, else an endpoint when one is all set up, else ChatGPT, which
+    does nothing until the admin signs in to it."""
     if os.environ.get("PODBLOCK_LLM", "").strip():
         found = _choice("PODBLOCK_LLM", (*BACKENDS, "none"))
         return None if found == "none" else found
-    return "endpoint" if os.environ.get("PODBLOCK_LLM_URL") and os.environ.get("PODBLOCK_LLM_MODEL") else None
+    return "endpoint" if os.environ.get("PODBLOCK_LLM_URL") and os.environ.get("PODBLOCK_LLM_MODEL") else "chatgpt"
 
 
 def _flag(name: str) -> bool:
@@ -46,8 +47,8 @@ class Settings:
     caption_workers: int = 1  # threads running captions jobs: as many as the transcription service has replicas
     whisper_url: str | None = None  # the transcription service (whisper/); when set, downloads get captions
     llm: str | None = None  # the language model that reads captions for ads (reading.py): one of BACKENDS, or none
-    llm_model: str | None = None  # its name; Codex has one of its own
-    llm_effort: str | None = None  # how hard Codex's model thinks
+    llm_model: str | None = None  # its name; Codex has one of its own, and ChatGPT's is picked on the Account page
+    llm_effort: str | None = None  # how hard Codex's or ChatGPT's model thinks
     llm_url: str | None = None  # an endpoint's address
     llm_key: str | None = field(default=None, repr=False)
 

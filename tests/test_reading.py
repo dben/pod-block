@@ -722,7 +722,7 @@ def test_which_model_is_set_by_the_environment(tmp_path, monkeypatch):
             monkeypatch.setenv(name, value)
         return Settings.from_env(data_dir=tmp_path)
 
-    assert settings().llm is None
+    assert settings().llm == "chatgpt" and not llm.ready(settings())  # until someone signs in
     with pytest.raises(llm.ModelError):
         llm.configured(settings())
     url = {"PODBLOCK_LLM_URL": "http://llm.test/v1", "PODBLOCK_LLM_MODEL": "m", "PODBLOCK_LLM_KEY": "secret"}
@@ -731,8 +731,8 @@ def test_which_model_is_set_by_the_environment(tmp_path, monkeypatch):
     assert found.llm_key == "hush" and "hush" not in repr(found)
     assert settings(**url, PODBLOCK_LLM="none").llm is None
     assert llm.configured(settings(PODBLOCK_LLM="codex", PODBLOCK_LLM_EFFORT="low")).name == "codex default low"
-    with pytest.raises(ValueError, match="PODBLOCK_LLM should be one of codex, endpoint, none"):
-        settings(PODBLOCK_LLM="chatgpt")
+    with pytest.raises(ValueError, match="PODBLOCK_LLM should be one of codex, endpoint, chatgpt, none"):
+        settings(PODBLOCK_LLM="gpt")
 
 
 def test_every_kind_of_ad_has_a_name():

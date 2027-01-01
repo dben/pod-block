@@ -96,7 +96,7 @@ def run(ctx: Context, settings: Settings) -> None:
     if not reading.enabled(db, settings, ep["podcast_id"]):
         if reading.available(settings):
             return  # turned off for the show since
-        raise NotRead("No language model is set (PODBLOCK_LLM), or no transcriber (PODBLOCK_WHISPER_URL).")
+        raise NotRead("There is no language model to ask, or no transcriber is set (PODBLOCK_WHISPER_URL).")
     if ep["ads_check"] in (reading.WAITING, reading.FAILED):  # failed: Retry, on the jobs page
         if until := reading.paused(db):
             with transaction(db):

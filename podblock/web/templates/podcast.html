@@ -208,7 +208,7 @@
       <input type="checkbox" name="read_ads" value="true" {% if podcast.read_ads %}checked{% endif %}>
       Cut ads a language model finds in the captions
     </label>
-    <small class="hint">{% if can_read %}Sends each new download's captions to the model, with the show's name and the episode's title.{% else %}No language model is set, so new downloads aren't read.{% endif %}</small>
+    <small class="hint">{% if can_read %}Sends each new download's captions to the model, with the show's name and the episode's title.{% else %}There's no language model to ask, so new downloads aren't read.{% if can_sign_in %} <a href="/account#chatgpt">Sign in with ChatGPT</a>{% endif %}{% endif %}</small>
     <label class="tl-check settings-check">
       <input type="checkbox" name="leave_promos" value="true" {% if podcast.leave_promos %}checked{% endif %}>
       Of those, leave in promos for other shows and the show's own plugs
@@ -218,6 +218,8 @@
       Keep new episodes out of the feeds until they've been read
     </label>
     <small class="hint">For {{ hold_hours }} hours at most. Otherwise an app may fetch an episode before its ads are out.</small>
+    {% elif can_caption and can_sign_in %}
+    <small class="hint">A language model can find new ads in the captions. <a href="/account#chatgpt">Sign in with ChatGPT</a> to use yours.</small>
     {% endif %}
     <button class="btn btn-primary btn-sm" type="submit">Save</button>
   </form>

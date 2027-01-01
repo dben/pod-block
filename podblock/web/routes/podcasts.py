@@ -209,6 +209,7 @@ def show_podcast(request: Request, podcast_id: int, view: str = "active", q: str
                        and (missing.has_feed_transcripts(db, podcast_id) or pod["transcript_check"]),
                        can_read=reading.available(request.app.state.settings),
                        can_caption=bool(request.app.state.settings.whisper_url),
+                       can_sign_in=bool(user["is_admin"]) and request.app.state.settings.llm == "chatgpt",
                        captions_hours=round(captions.HOLD_SEC / 3600),
                        hold_hours=round(reading.HOLD_SEC / 3600), unread=reading.unread(db, podcast_id))
     return page(request, "podcast.html", title=pod["name"], nav="podcasts", user=user,

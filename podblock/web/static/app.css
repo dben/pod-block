@@ -853,6 +853,7 @@ select.input { appearance: auto; }
 
 .topbar-end a[aria-current="page"] { color: var(--text); background: var(--surface-2); }
 .form-card { display: grid; gap: 14px; max-width: 480px; padding: 20px; }
+.form-card + .form-card { margin-top: 20px; }
 .stack-form { display: grid; gap: 14px; }
 .stack-form .btn { justify-self: start; }
 .add-user { display: grid; gap: 12px; padding: 20px; margin-bottom: 20px; }

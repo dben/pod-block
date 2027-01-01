@@ -314,7 +314,7 @@ def cmd_ads(args, store: None, paths: Paths) -> None:
         sys.exit(f"podblock: there is no database at {paths.db}")
     try:
         decisions = ad_scores.judged(args.judged) if args.judged else {}
-        model = llm.Cached(llm.backend(args.backend, args.model, args.effort),
+        model = llm.Cached(llm.backend(args.backend, args.model, args.effort, paths.root),
                            args.answers or paths.root / "ad-answers")
     except (ValueError, llm.ModelError) as e:
         sys.exit(f"podblock: {e}")
@@ -635,10 +635,11 @@ def main(argv: list[str] | None = None) -> None:
     p = sub.add_parser("ads", help="a test: ask a language model which parts of an episode's captions are ads, and "
                                    "compare them with what is cut; only reads the database")
     p.add_argument("episode_ids", type=int, nargs="+", metavar="EPISODE_ID")
-    p.add_argument("--backend", choices=("codex", "endpoint"), default="codex",
-                   help="the Codex CLI, or an OpenAI-compatible server at $PODBLOCK_LLM_URL (default: %(default)s)")
+    p.add_argument("--backend", choices=("codex", "endpoint", "chatgpt"), default="codex",
+                   help="the Codex CLI, an OpenAI-compatible server at $PODBLOCK_LLM_URL, or the ChatGPT account "
+                        "signed in to in the web app (default: %(default)s)")
     p.add_argument("--model", help="the model to ask (default: Codex's own, or $PODBLOCK_LLM_MODEL)")
-    p.add_argument("--effort", help="how hard Codex's model should think, e.g. low, medium or high")
+    p.add_argument("--effort", help="how hard Codex's or ChatGPT's model should think, e.g. low, medium or high")
     p.add_argument("--answers", type=Path, metavar="DIR",
                    help="where answers are kept, so the same question is asked once (default: DATA_DIR/ad-answers)")
     p.add_argument("--judged", type=Path, metavar="FILE",

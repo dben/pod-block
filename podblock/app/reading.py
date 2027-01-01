@@ -35,7 +35,7 @@ import json
 import sqlite3
 import time
 
-from . import missing
+from . import llm, missing
 from .ads import KINDS, PROMO, SELF, Ad
 from .config import Settings
 from .db import setting, transaction
@@ -62,8 +62,8 @@ assert set(LABELS) == set(KINDS)
 # ---- the setting ----------------------------------------------------------------------
 
 def available(settings: Settings) -> bool:
-    """Whether anything can be read: a model is set, and the transcriber that makes what it reads."""
-    return bool(settings.llm and settings.whisper_url)
+    """Whether anything can be read: there is a model to ask, and the transcriber that makes what it reads."""
+    return bool(settings.whisper_url) and llm.ready(settings)
 
 
 def _podcast(db: sqlite3.Connection, podcast_id: int | None) -> sqlite3.Row | None:
@@ -214,6 +214,13 @@ def paused(db: sqlite3.Connection, now: float | None = None) -> float | None:
     """When the model may be asked again, after its limit was reached; None when it may be now."""
     until = float(setting(db, PAUSED) or 0)
     return until if until > (now or time.time()) else None
+
+
+def sooner(db: sqlite3.Connection) -> None:
+    """Try what waits to be tried again at the next chance: the model was just signed in to."""
+    with transaction(db):
+        db.execute("DELETE FROM settings WHERE key = ?", (PAUSED,))
+        db.execute("UPDATE episodes SET ads_next_at = 0 WHERE ads_check = ? AND ads_next_at IS NOT NULL", (WAITING,))
 
 
 def last_job(db: sqlite3.Connection, episode_id: int, kinds: tuple[str, ...]) -> sqlite3.Row | None:
