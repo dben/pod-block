@@ -19,6 +19,7 @@ detector, and `CLI.md` the command line.
   - [Captions](#captions)
   - [Intro and outro phrases](#intro-and-outro-phrases)
   - [Missing from the transcript](#missing-from-the-transcript)
+  - [Ads found by reading](#ads-found-by-reading)
   - [Filters](#filters)
   - [Private feeds](#private-feeds)
   - [Grabs](#grabs)
@@ -58,6 +59,10 @@ Others:
 | `PODBLOCK_WORKERS` | threads running jobs (default 1). Fingerprinting takes about 0.3 GB and one core per thread |
 | `PODBLOCK_WHISPER_URL` | the transcription service, e.g. `http://pod-block-whisper:9000`; when set, downloads without a timed transcript get captions (`whisper/README.md`) |
 | `PODBLOCK_CAPTION_WORKERS` | captions jobs at once (default 1); set it to the transcription service's replicas |
+| `PODBLOCK_LLM` | the language model that reads captions for ads: `endpoint`, `codex` or `none`. Unset, it is `endpoint` once the two below are set, else none (see [Ads found by reading](#ads-found-by-reading)) |
+| `PODBLOCK_LLM_URL`, `PODBLOCK_LLM_MODEL` | an OpenAI-compatible server's address, up to `/v1`, and the model to ask there. For `codex`, the model is optional |
+| `PODBLOCK_LLM_KEY` | its key, if it needs one |
+| `PODBLOCK_LLM_EFFORT` | how hard Codex's model should think, e.g. `low` |
 | `PODBLOCK_JOBS` | where jobs run: `process` (default, a `podblock worker` that `serve` starts), `threads` (inside `serve`) or `none` (run `podblock worker` yourself; only one may run) |
 | `FORWARDED_ALLOW_IPS` | Uvicorn's own: which proxies to trust for `X-Forwarded-*` headers; set it to the ingress's address range |
 
@@ -162,8 +167,8 @@ on Kubernetes, with backups and upgrades, see `deployment/README.md`.
   waiting. The episode's state can't decide this, as a job moves it back
   and forth as it goes.
 - **What's cut.** Every section the report lists, every section cut by
-  hand, and the cuts from phrases and from the transcript check. Up to 4
-  seconds of new audio between two repeats is cut with them (set per
+  hand, and the cuts from phrases, from the transcript check and from ads
+  found by reading. Up to 4 seconds of new audio between two repeats is cut with them (set per
   podcast, 0 to 120 seconds), so a cut never leaves a scrap of sound
   between two others, and a new ad between two known ones goes too.
 - **Cut audio.** It keeps the source format (MP3, AAC in M4A, Opus, Vorbis;
@@ -239,8 +244,9 @@ on Kubernetes, with backups and upgrades, see `deployment/README.md`.
   this show's other episodes too (saved as a Local, Intro or Outro block of
   this show, and its other ready episodes are checked again). Hand-cut
   sections can be put back.
-- **Cuts from phrases and transcripts.** Shown as Intro (phrase), Outro
-  (phrase) and Not in transcript; see the sections on each below.
+- **Cuts from phrases, transcripts and reading.** Shown as Intro (phrase),
+  Outro (phrase), Not in transcript, and the kind of ad with "(read)"; see
+  the sections on each below.
 - **Saving.** Nothing is written until Save, in a bar that counts the
   unsaved changes; Discard puts it all back, and leaving the page asks
   first. Saving queues an `edit` job; the episode page shows it working and
@@ -329,6 +335,57 @@ ads go in (`podblock/app/missing.py`).
   the episode to check against.
 - **On the timeline.** These cuts show as Not in transcript, each with
   Don't cut this, kept for that episode. Chapters call them ad breaks.
+
+### Ads found by reading
+
+A fingerprint finds an ad once it has played before, so a new ad, or one
+the host words afresh each week, is missed. A language model can find those
+by reading the captions (`podblock/app/reading.py`, `podblock/app/ad_job.py`).
+
+- **Turning it on.** It is off for every show. With a model set
+  (`PODBLOCK_LLM_*`) and a transcriber, a show's settings have "Cut ads a
+  language model finds in the captions". From then on each new download is
+  read. Episodes downloaded before aren't, unless you press "Read them all"
+  there, or "Read for ads" on an episode's page.
+- **What is sent.** The show's name, the episode's title and the words of
+  its captions, as numbered lines. No addresses, notes, users or audio.
+- **When it runs.** The episode is cut and ready first. Then an `ads` job
+  reads its captions, made from the download even when the feed has a
+  transcript, as the feed's can leave the ads out. What it finds is saved on
+  the episode, which is queued to be cut again. Later cuts use the saved
+  finds and ask nothing. The job has a thread of its own, so downloads and
+  cutting don't wait for it.
+- **What's cut.** Inserted ads, ads the host reads, promos for other shows
+  and the show's own plugs. "Leave in promos…" leaves the last two. Ads
+  back to back (under 10 seconds apart, with nothing said between) are cut
+  with the gap between them. An ad starts at its first word, so music
+  before it can stay in, unless another cut covers it.
+- **Too much.** When over 25% of an episode is marked, or one ad over 5
+  minutes, none of that answer is cut. The episode's page says so, and the
+  timeline shows what was marked in grey. In the 10 episodes this was tried
+  on, the most was 12%, and the longest ad 2 minutes 23 seconds.
+- **On the timeline.** Each shows its kind and the model's reason, with
+  Don't cut this. That holds when the episode is cut or read again, even if
+  the ad's edges come out a little different.
+- **When it fails.** The episode stays out with its usual cuts. It is tried
+  again after 5 minutes, 30 minutes, 2, 8, 24 and 48 hours, then given up;
+  the episode's page says why, with Read again. A used-up allowance stops
+  every episode for an hour at a time.
+- **Holding new episodes.** An app may fetch an episode before its ads are
+  out. "Keep new episodes out of the feeds until they've been read" (off by
+  default) holds each new one until it has been read and cut, or for 3 hours
+  from its first cut, whichever is sooner. Giving up or cancelling lets it
+  out too. Only new episodes are held, never one that was already out.
+- **Another download.** Finds belong to the file they were made from. When a
+  download turns out to be a different file, they go with the kept ones, and
+  it is read again. An answer that arrives about a replaced file is dropped.
+- **Saved answers.** The model's answers are kept under `ad-answers` in the
+  data folder, so a job cut short doesn't pay for the same question twice.
+  Read again asks afresh.
+- **The models.** `endpoint` is any OpenAI-compatible server. `codex` is the
+  [Codex CLI](https://github.com/openai/codex), installed and signed in where
+  the worker runs; the image doesn't have it. `podblock ads` tries either on
+  episodes you choose and cuts nothing (see [`CLI.md`](CLI.md)).
 
 ### Filters
 
@@ -447,7 +504,8 @@ A grab is a user getting an episode (`podblock/app/grabs.py`, table
   one) go on the same clock.
 - **What goes.** The download, cut file, waveform and the feed's
   transcripts (and the next download looks for chapters and transcripts
-  again). The episode's metadata, report and hand-cut sections stay.
+  again). The episode's metadata, report, hand-cut sections and the ads found
+  by reading stay.
   Captions from the transcription service stay a year longer, with their
   word times and speakers, so the next download doesn't need transcribing
   again. The episode shows as "Cleaned up" with the date and leaves the
@@ -458,7 +516,7 @@ A grab is a user getting an episode (`podblock/app/grabs.py`, table
   show that puts its ads in as each download is made sends a different file
   each time, and everything after a changed ad moves. Then the episode is
   worked on afresh: it is fingerprinted and compared again, its hand-cut
-  sections and kept stretches go, and it is transcribed again
+  sections, kept stretches and the ads read in it go, and it is transcribed again
   (`podblock/app/processing.py`).
 - **Episodes nobody wants.** Once everyone who has the podcast on their home
   page has archived an episode or filters it out, its files go a day after
@@ -513,6 +571,9 @@ The Settings tab, shared by everyone who follows the show:
 | Download new episodes as they appear | off |
 | Leave cleaned-up episodes in the feed | off (see [On demand](#on-demand)) |
 | Cut what the feed's transcript leaves out | on when the feed has transcripts and a transcriber is set |
+| Cut ads a language model finds in the captions | off; shown when a model and a transcriber are set (see [Ads found by reading](#ads-found-by-reading)) |
+| Of those, leave in promos for other shows and the show's own plugs | off |
+| Keep new episodes out of the feeds until they've been read | off |
 
 Below them, the show's intro and outro phrases, and for the admin, Remove
 podcast.
@@ -573,7 +634,8 @@ podcast.
     and dropping blocks, bumpers, reports, and the wait for another job's
     repeats), cut and waveform;
   - for captions: sending the audio, waiting for a free transcriber,
-    transcribing, and who speaks when.
+    transcribing, and who speaks when;
+  - for reading: asking the model, with the tokens used.
 
   Only steps that finish are kept, and only a job that finishes gets a row
   for the whole of it. Re-cuts are saved as kind `recut`. The page sums them
@@ -610,7 +672,7 @@ podcast.
 | Timeline and player | `static/timeline.js`, no library | a canvas over the part in view, with waveform data worked out on the server |
 | Styling | hand-written CSS with custom properties | dark by default, mobile first, no build step |
 | Database | `podblock.sqlite`, through `sqlite3` as the detector's `Store` does | one file on a volume; the app's tables are added by numbered steps in `podblock/app/db.py` |
-| Background work | a worker process, `podblock worker`, that `serve` starts and restarts; inside it, threads (`PODBLOCK_WORKERS`, default 1) take jobs from a table in the database, more (`PODBLOCK_CAPTION_WORKERS`, default 1) take captions jobs, and one more refreshes feeds and cleans up | survives restarts, needs no broker; a crash or memory spike in a job can't take the pages down; the two share only the database, so the worker can move to its own container later |
+| Background work | a worker process, `podblock worker`, that `serve` starts and restarts; inside it, threads (`PODBLOCK_WORKERS`, default 1) take jobs from a table in the database, more (`PODBLOCK_CAPTION_WORKERS`, default 1) take captions jobs, one reads captions for ads, and one more refreshes feeds and cleans up | survives restarts, needs no broker; a crash or memory spike in a job can't take the pages down; the two share only the database, so the worker can move to its own container later |
 | Audio cutting | `podblock/cut.py`: one ffmpeg decodes to raw samples, Python drops the cut stretches and fades each join, a second ffmpeg encodes | flat memory whatever the length, cuts on the exact sample, real fades; one decode and one encode |
 
 ### How it fits together
@@ -675,7 +737,7 @@ Three layers, each importing only the ones below it
 | Layer | Where | What |
 | --- | --- | --- |
 | Web app | `podblock/web/` | `app.py` puts the FastAPI app together; `routes/` has one module per part of the site, each parsing a request, calling the app and rendering; `deps.py` is what routes ask for (the database, the user); `templating.py`, `templates/` and `static/` are the pages |
-| App | `podblock/app/` | everything else the app does, with no HTTP in it: following feeds (`following.py`), the job queue (`jobs.py`) and what the jobs do (`processing.py`, `captions.py`), the states episodes and jobs move through (`states.py`), the worker process that runs them (`worker.py`), private feeds (`private_feeds.py`), users, filters, grabs, retention, and the database's tables and transactions (`db.py`) |
+| App | `podblock/app/` | everything else the app does, with no HTTP in it: following feeds (`following.py`), the job queue (`jobs.py`) and what the jobs do (`processing.py`, `captions.py`, `ad_job.py`), the states episodes and jobs move through (`states.py`), the worker process that runs them (`worker.py`), private feeds (`private_feeds.py`), users, filters, grabs, retention, and the database's tables and transactions (`db.py`) |
 | Detector | `podblock/*.py` | fingerprinting, matching, the block store, reports and cutting; the command line (`cli.py`) starts all three |
 
 The worker process imports only the app and the detector, so it runs
@@ -683,7 +745,7 @@ without the web app's extras.
 
 ### Data model
 
-The app's tables and columns, added by migrations 1 to 21 in
+The app's tables and columns, added by migrations 1 to 23 in
 `podblock/app/db.py`, beside the detector's (see "Data" in `HOW-IT-WORKS.md`):
 
 ```
@@ -705,7 +767,8 @@ podcasts  + author, description, image_url, link, language, categories (JSON), e
             retention_days, auto_download, fill_gaps, max_break, sort_oldest,
             on_demand,                                       -- cleaned-up episodes stay in feeds (private_feeds.py)
             intro_phrases, outro_phrases,                    -- JSON lists (phrases.py)
-            transcript_check                                 -- NULL: on when its feed has transcripts
+            transcript_check,                                -- NULL: on when its feed has transcripts
+            read_ads, leave_promos, hold_for_ads             -- ads found by reading (reading.py)
 episodes  + pub_ts, summary, image_url, link, audio_type, audio_length, feed_duration,
             season, episode_number, episode_type, explicit,
             item_xml,                                        -- raw <item>
@@ -721,6 +784,10 @@ episodes  + pub_ts, summary, image_url, link, audio_type, audio_length, feed_dur
             phrase_cuts,                                     -- the intro and outro its phrases cut, as last cut
             missing_cuts,                                    -- what its feed's transcript leaves out, as last cut
             missing_kept,                                    -- those kept on the timeline, as spans
+            ads_found,                                       -- the ads read in it, and the file they're from
+            ads_cut, ads_kept,                               -- those as last cut, and the spans kept
+            ads_check, ads_note, ads_tries, ads_next_at,     -- waiting, done, too much or failed; why; when next
+            ads_hold_until,                                  -- out of the feeds until then, or until it's read
             ready_at, expired_at                             -- the retention clock
 
 jobs(id, kind, episode_id, state, step, progress, error, cancel_requested, attempts,
@@ -758,7 +825,8 @@ only looks at fingerprinted ones, so they don't affect it.
 | `GET /podcasts/{id}?view=&q=&page=&tab=` | yes | show header and a tab: episodes (`view` = active, archived, downloaded, grabbed or filtered), `feed`, `filters` or `settings`; `partial=1` gives only the rows |
 | `POST /podcasts/{id}/refresh` | yes | refresh now |
 | `POST /podcasts/{id}/episodes` | yes | `action` on `ids`: archive, unarchive, archive_older, download, reprocess, keep, unkeep or archive_expired; JSON when asked |
-| `POST /podcasts/{id}/settings` | yes | clean-up days, refresh interval, gap, auto-download, `sort` (newest or oldest) |
+| `POST /podcasts/{id}/settings` | yes | clean-up days, refresh interval, gap, auto-download, `sort` (newest or oldest), the transcript check, ads found by reading |
+| `POST /podcasts/{id}/read-ads` | yes | read its downloaded episodes that never were |
 | `POST /podcasts/{id}/subscribe` | yes | `on` = true or false: put it on your home page or take it off |
 | `POST /podcasts/{id}/feed-token` | yes | new address for your own private feed |
 | `POST /podcasts/{id}/phrases` | yes | the show's `intro` and `outro` phrases, one a line; queues the episodes they cut differently |
@@ -775,7 +843,8 @@ only looks at fingerprinted ones, so they don't affect it.
 | `POST /episodes/{id}/played` | yes | the page's player played enough to count as a grab |
 | `GET /episodes/{id}/original` | yes | original audio, with byte ranges |
 | `GET /episodes/{id}/peaks` | yes | the waveform, made on first ask |
-| `POST /episodes/{id}/edits` | yes | save timeline changes (JSON: `types`, `add`, `remove`); queues an edit job |
+| `POST /episodes/{id}/edits` | yes | save timeline changes (JSON: `types`, `add`, `remove`, `delete`, `missing`, `ads`); queues an edit job |
+| `POST /episodes/{id}/read-ads` | yes | have the model read it for ads, again if it did before |
 | `POST /episodes/{id}/process` | yes | queue it, or process it again |
 | `POST /episodes/{id}/keep` | yes | keep it or stop keeping it |
 | `GET /jobs`, `POST /jobs/{id}/cancel`, `POST /jobs/{id}/retry` | yes | job queue |
@@ -832,7 +901,7 @@ Grouped by where they'd land. Each is still to do.
   block).
 - Use the captions' words to name ad blocks, and to find repeats that
   differ in sound but not in words. Today the words are only used for
-  phrases and the transcript check.
+  phrases, the transcript check and ads found by reading.
 - When one episode of a job's group repeats from end to end (an unfiltered
   rewind, say), the whole job fails, the other episodes with it. It could
   fail that one episode and carry on with the rest.

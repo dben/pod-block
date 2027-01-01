@@ -109,7 +109,7 @@ cleaned up.
 Open an episode to see its timeline. Each cut section is drawn in its type's
 colour, with a card below it saying why it's cut: a repeat heard in other
 episodes, an ad break found from the stings around it, speech the feed's
-transcript doesn't have, or an intro or outro phrase. Click the waveform to play from there, or a
+transcript doesn't have, an ad found by reading the captions, or an intro or outro phrase. Click the waveform to play from there, or a
 section's play button to hear it with two seconds of lead-in. **Skip cuts**
 plays the episode the way your podcast app will.
 
@@ -204,6 +204,30 @@ cuts the speech the feed's transcript doesn't have. A checkbox in the show's
 Settings turns this off.
 
 ![An episode's player with two lines of captions under it, each lettered by its speaker](docs/screenshots/captions.png)
+
+### 8. Ads found by reading (optional)
+
+An ad nobody has heard before can't be found by its sound. With captions on,
+a language model can find it by reading them. Point pod-block at any
+OpenAI-compatible server:
+
+| Env var | |
+| --- | --- |
+| `PODBLOCK_LLM_URL` | its address, up to `/v1` |
+| `PODBLOCK_LLM_MODEL` | the model to ask |
+| `PODBLOCK_LLM_KEY` | its key, if it needs one |
+
+Then turn on **Cut ads a language model finds in the captions** in a show's
+Settings. It's off for every show until you do. Each new download's captions,
+with the show's and episode's titles, are sent to that server; an hour of
+talk is about 23,000 tokens. Episodes you already have are only read when you
+ask.
+
+What it finds is cut on its own and shown on the timeline with the reason,
+where **Don't cut this** puts it back. It can take the show's own plugs for
+ads; a second setting leaves those and promos in. A third keeps new episodes
+out of your feeds until they've been read, for 3 hours at most.
+[`WEBAPP.md`](WEBAPP.md#ads-found-by-reading) has the rest.
 
 ### Sharing and upkeep
 

@@ -121,6 +121,8 @@ Fingerprints find an ad once it has played before, so they miss its first
 airing, and one the host words differently each time. `podblock ads` tests
 whether a language model can find those by reading the episode's captions. It
 only measures: it opens the database read-only, and no episode is cut by it.
+The web app can cut what it finds, one show at a time (see
+[`WEBAPP.md`](WEBAPP.md#ads-found-by-reading)); try a model here first.
 
 ```sh
 podblock ads 12 15                                 # with the Codex CLI, signed in as you
