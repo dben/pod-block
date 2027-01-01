@@ -242,7 +242,19 @@ def test_the_shared_feed_becomes_the_admins_on_upgrade(tmp_path):
                         ALTER TABLE episodes DROP COLUMN missing_cuts;
                         ALTER TABLE episodes DROP COLUMN missing_kept;
                         ALTER TABLE episodes DROP COLUMN original_sha256;
-                        ALTER TABLE podcasts DROP COLUMN on_demand;""")  # undo every step from per-user feeds on
+                        ALTER TABLE podcasts DROP COLUMN on_demand;
+                        ALTER TABLE podcasts DROP COLUMN read_ads;
+                        ALTER TABLE podcasts DROP COLUMN leave_promos;
+                        ALTER TABLE podcasts DROP COLUMN hold_for_ads;
+                        DROP INDEX episodes_to_read;
+                        ALTER TABLE episodes DROP COLUMN ads_found;
+                        ALTER TABLE episodes DROP COLUMN ads_cut;
+                        ALTER TABLE episodes DROP COLUMN ads_kept;
+                        ALTER TABLE episodes DROP COLUMN ads_check;
+                        ALTER TABLE episodes DROP COLUMN ads_note;
+                        ALTER TABLE episodes DROP COLUMN ads_tries;
+                        ALTER TABLE episodes DROP COLUMN ads_next_at;
+                        ALTER TABLE episodes DROP COLUMN ads_hold_until;""")  # undo every step from per-user feeds on
     before = next(n for n, m in enumerate(MIGRATIONS) if isinstance(m, str) and "CREATE TABLE user_feeds" in m)
     db.execute("UPDATE settings SET value = ? WHERE key = 'app_schema'", (str(before),))
     db.commit()

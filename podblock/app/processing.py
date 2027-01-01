@@ -26,7 +26,7 @@ from ..matcher import MatchParams
 from ..pipeline import Paths, episode_report, find_common_blocks, load_fingerprint, rescan
 from ..store import BUMPER, BUMPER_IN, BUMPER_OUT, IGNORED, INTRO, KEPT, OUTRO, PODCAST_TYPES, SHOW, Store
 from ..timing import Timer
-from . import captions, chapters, media, missing, phrases
+from . import captions, chapters, media, missing, phrases, reading
 from .config import Settings
 from .db import transaction
 from .jobs import Cancelled, Context, enqueue, settle_episode, take_along
@@ -37,6 +37,13 @@ log = logging.getLogger(__name__)
 
 COMPARE_WITH = 4  # fingerprinted episodes a show should have before its repeats are looked for
 FILL_GAPS = 4.0  # default seconds of new audio between two repeats cut with them (podcasts.fill_gaps)
+
+# What becomes of an episode's hold (reading.HELD_BACK) as it is cut: kept while it waits to be read for ads, or has
+# finds newer than the ones this cut used (the first value), and started at the second when it has just been cut for
+# the first time.
+HOLD = ("CASE WHEN ads_check = 'waiting' OR ads_found IS NOT ? "
+        "THEN COALESCE(ads_hold_until, CASE WHEN processed_at IS NULL THEN ? END) END")
+
 
 class ProcessError(Exception):
     pass
@@ -101,6 +108,7 @@ def _fetch(ctx: Context, settings: Settings, store: Store, paths: Paths, episode
             ctx.db.execute("UPDATE episodes SET original_path = ?, ever_downloaded = 1 WHERE id = ?",
                            (str(original), episode_id))
         _new_download(ctx.db, store, episode_id, original)
+        reading.downloaded(ctx.db, settings, episode_id)
         ep = _episode(ctx.db, episode_id)
     fp_path = Path(ep["fingerprint_path"]) if ep["fingerprint_path"] else None
     if fp_path is None or not fp_path.exists():
@@ -120,7 +128,8 @@ def _new_download(db: sqlite3.Connection, store: Store, episode_id: int, origina
     """Note which file was downloaded. If the episode was worked on from another file before (a show that puts
     its ads in as each download is made sends a new one each time), everything timed to that one goes, as
     everything after a changed ad has moved: its fingerprint and where blocks play in it, so it is fingerprinted
-    and compared afresh; the cuts made by hand and stretches kept on its timeline; and its captions."""
+    and compared afresh; the cuts made by hand and stretches kept on its timeline; the ads read in it; and its
+    captions."""
     digest = media.digest(original)
     ep = _episode(db, episode_id)
     if ep["original_sha256"] not in (None, digest):
@@ -134,6 +143,7 @@ def _new_download(db: sqlite3.Connection, store: Store, episode_id: int, origina
             db.execute("DELETE FROM compared_pairs WHERE a_id = ? OR b_id = ?", (episode_id, episode_id))
             db.execute("DELETE FROM edits WHERE episode_id = ?", (episode_id,))
             db.execute("UPDATE episodes SET missing_kept = NULL WHERE id = ?", (episode_id,))
+            reading.forget(db, episode_id)
         captions.forget(db, episode_id)
     with transaction(db):
         db.execute("UPDATE episodes SET original_sha256 = ? WHERE id = ?", (digest, episode_id))
@@ -151,8 +161,8 @@ def _cutting(db: sqlite3.Connection, settings: Settings, episode_id: int) -> dic
 
 def cuts(db: sqlite3.Connection, episode_id: int, report: dict,
          phrase_cuts: list[dict] = ()) -> list[tuple[float, float]]:
-    """Everything to cut from an episode: the report's sections, the intro and outro its phrases mark (and what
-    its transcript is missing), and the ones cut by hand."""
+    """Everything to cut from an episode: the report's sections, the intro and outro its phrases mark (with what
+    its transcript is missing, and the ads read in it), and the ones cut by hand."""
     found = [(s["start"], s["end"]) for s in report["sections"]]
     found += [(p["start"], p["end"]) for p in phrase_cuts]
     found += [(r["start"], r["end"]) for r in db.execute("SELECT start, end FROM edits WHERE episode_id = ?",
@@ -169,20 +179,24 @@ def _render(ctx: Context, settings: Settings, episode_id: int, report: dict) -> 
         ep = _episode(ctx.db, episode_id)
     said = phrases.for_episode(ctx.db, ep)
     unsaid = missing.cuts(missing.fit(ctx.db, settings, ep), missing.kept(ep))
-    keep = cut.keep_spans(cuts(ctx.db, episode_id, report, said + unsaid), ep["duration"])
+    read = reading.for_episode(ctx.db, ep)
+    keep = cut.keep_spans(cuts(ctx.db, episode_id, report, said + unsaid + read), ep["duration"])
     if not keep:
         raise ProcessError("the whole episode was found to repeat, so nothing would be left")
     spec = json.dumps([[round(a, 2), round(b, 2)] for a, b in keep])
     edits = ctx.db.execute("SELECT start, end FROM edits WHERE episode_id = ?", (episode_id,)).fetchall()
-    as_breaks = [{**m, "type": "break"} for m in unsaid]  # chapters call them ad breaks
+    as_breaks = [{**m, "type": "break"} for m in unsaid + read]  # chapters call them ad breaks
+    hold_until = time.time() + reading.HOLD_SEC
     marks = chapters.build(json.loads(spec), chapters.cuts(report, edits, said + as_breaks),
                            json.loads(ep["source_chapters"]))
     if (spec == ep["cut_spec"] and json.dumps(marks) == ep["cut_chapters"] and ep["cut_path"]
             and Path(ep["cut_path"]).exists()):
         with transaction(ctx.db):  # nothing to cut differently
             ctx.db.execute("UPDATE episodes SET state = 'ready', state_note = NULL, phrase_cuts = ?, missing_cuts = ?, "
-                           "processed_at = ?, ready_at = COALESCE(ready_at, ?) WHERE id = ?",
-                           (json.dumps(said), json.dumps(unsaid), time.time(), time.time(), episode_id))
+                           f"ads_cut = ?, ads_hold_until = {HOLD}, processed_at = ?, "
+                           "ready_at = COALESCE(ready_at, ?) WHERE id = ?",
+                           (json.dumps(said), json.dumps(unsaid), json.dumps(read), ep["ads_found"], hold_until,
+                            time.time(), time.time(), episode_id))
         return
     ctx.step("Cutting", episode_id)
     try:
@@ -195,12 +209,14 @@ def _render(ctx: Context, settings: Settings, episode_id: int, report: dict) -> 
         Path(ep["cut_path"]).unlink(missing_ok=True)
     with transaction(ctx.db):
         ctx.db.execute(
-            """UPDATE episodes SET state = 'ready', state_note = NULL, cut_path = ?, cut_type = ?, cut_duration = ?,
+            f"""UPDATE episodes SET state = 'ready', state_note = NULL, cut_path = ?, cut_type = ?, cut_duration = ?,
                       cut_bytes = ?, cut_spec = ?, cut_chapters = ?, phrase_cuts = ?, missing_cuts = ?,
+                      ads_cut = ?, ads_hold_until = {HOLD},
                       processed_at = ?, ready_at = COALESCE(ready_at, ?), expired_at = NULL, ever_downloaded = 1
                WHERE id = ?""",
             (str(out.path), out.mime, out.duration, out.size, spec, json.dumps(marks), json.dumps(said),
-             json.dumps(unsaid), time.time(), time.time(), episode_id))
+             json.dumps(unsaid), json.dumps(read), ep["ads_found"], hold_until, time.time(), time.time(),
+             episode_id))
 
 
 def ensure_peaks(db: sqlite3.Connection, settings: Settings, episode_id: int, timer: Timer | None = None
@@ -268,6 +284,7 @@ def run(ctx: Context, settings: Settings) -> None:
             with transaction(ctx.db):
                 ctx.db.execute("UPDATE episodes SET state = 'ready', state_note = NULL WHERE id = ?", (ep_id,))
         captions.queue(ctx.db, settings, group, ctx.job["requested_by"])
+        reading.queue(ctx.db, settings, group, ctx.job["requested_by"])
         recut = json.loads(ctx.job["payload"] or "{}").get("recut")
         if added and not recut:  # new repeats may play in the show's other ready episodes; cut those again
             others = [r["id"] for r in ctx.db.execute(  # (a re-cut never sets off more re-cuts)
@@ -358,7 +375,7 @@ def check_edits(db: sqlite3.Connection, episode_id: int, changes: dict) -> dict:
 
         {"types": [{"type", "blocks": [ids], "bumpers": [ids], "start", "end"}],
          "add": [{"start", "end", "as_block", "type"}], "remove": [edit ids], "delete": [block ids],
-         "missing": [{"start", "end", "keep"}]}
+         "missing": [{"start", "end", "keep"}], "ads": [{"start", "end", "keep"}]}
 
     (the web app checks that shape). Raises Busy while the episode is being processed, and ProcessError when
     no change is left."""
@@ -395,12 +412,12 @@ def check_edits(db: sqlite3.Connection, episode_id: int, changes: dict) -> dict:
     deleted = [r["id"] for r in db.execute(
         f"SELECT id FROM segments WHERE by_hand = 1 AND id IN ({', '.join('?' * len(deleted))})",
         tuple(deleted))] if deleted else []
-    kept = [{"start": round(max(0.0, m["start"]), 2), "end": round(min(ep["duration"] or 0.0, m["end"]), 2),
-             "keep": bool(m["keep"])} for m in changes.get("missing", [])
-            if min(ep["duration"] or 0.0, m["end"]) > max(0.0, m["start"])]
-    if not (types or added or removed or deleted or kept):
+    kept = {which: [{"start": round(max(0.0, m["start"]), 2), "end": round(min(ep["duration"] or 0.0, m["end"]), 2),
+                     "keep": bool(m["keep"])} for m in changes.get(which, [])
+                    if min(ep["duration"] or 0.0, m["end"]) > max(0.0, m["start"])] for which in ("missing", "ads")}
+    if not (types or added or removed or deleted or any(kept.values())):
         raise ProcessError("nothing to change")
-    return {"types": types, "add": added, "remove": removed, "delete": deleted, "missing": kept}
+    return {"types": types, "add": added, "remove": removed, "delete": deleted, **kept}
 
 
 def queue_edits(db: sqlite3.Connection, episode_id: int, user_id: int | None, changes: dict) -> None:
@@ -481,6 +498,12 @@ def run_edit(ctx: Context, settings: Settings) -> None:
                         spans = missing.keep(spans, m["start"], m["end"], m["keep"])
                     ctx.db.execute("UPDATE episodes SET missing_kept = ? WHERE id = ?",
                                    (json.dumps([list(k) for k in spans]), episode_id))
+                if changes.get("ads"):
+                    spans = reading.kept(_episode(ctx.db, episode_id))
+                    for m in changes["ads"]:
+                        spans = reading.keep(spans, m["start"], m["end"], m["keep"])
+                    ctx.db.execute("UPDATE episodes SET ads_kept = ? WHERE id = ?",
+                                   (json.dumps([list(k) for k in spans]), episode_id))
             with ctx.timer("repeats.rescan", count=1):
                 rescan(store, episode_id, params, heard=True)
             with ctx.timer("repeats.reports", count=1):
@@ -547,12 +570,15 @@ def timeline(db: sqlite3.Connection, episode_id: int, report: dict | None) -> di
               for r in db.execute("SELECT * FROM edits WHERE episode_id = ? ORDER BY start", (episode_id,))]
     said = [{"id": f"p{i}", **p} for i, p in enumerate(phrases.saved(ep))]
     unsaid = [{"id": f"u{i}", **m} for i, m in enumerate(missing.listing(ep))]
-    return {"sections": sections, "manual": manual, "not_repeats": not_repeats, "phrases": said, "missing": unsaid}
+    read = [{"id": f"a{i}", **a} for i, a in enumerate(reading.listing(db, ep))]
+    return {"sections": sections, "manual": manual, "not_repeats": not_repeats, "phrases": said, "missing": unsaid,
+            "ads": read}
 
 
 def cut_count(shown: dict) -> int:
     """How many sections `shown` (from timeline) lists as cut: all but the ones kept, each counted even where
     it overlaps another, as the timeline lists them."""
     return (sum(s["value"] != KEPT for s in shown["sections"]) + len(shown["manual"]) + len(shown["phrases"])
-            + sum(not m["kept"] for m in shown["missing"]))
+            + sum(not m["kept"] for m in shown["missing"])
+            + sum(not (a["kept"] or a["refused"]) for a in shown["ads"]))
 

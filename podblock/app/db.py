@@ -270,6 +270,21 @@ MIGRATIONS = [
     CREATE INDEX grabs_episode ON grabs(episode_id, last_at);
     ALTER TABLE podcasts ADD COLUMN on_demand INTEGER NOT NULL DEFAULT 0;
     """,
+    # 22: ads found by having a language model read the captions (reading.py), for the shows that have it on
+    """
+    ALTER TABLE podcasts ADD COLUMN read_ads INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE podcasts ADD COLUMN leave_promos INTEGER NOT NULL DEFAULT 0;  -- promos and the show's own plugs stay
+    ALTER TABLE podcasts ADD COLUMN hold_for_ads INTEGER NOT NULL DEFAULT 0;  -- new episodes wait for it, out of feeds
+    ALTER TABLE episodes ADD COLUMN ads_found TEXT;  -- JSON {sha256, model, at, ads: [{kind, reason, start, end}]}
+    ALTER TABLE episodes ADD COLUMN ads_cut TEXT;  -- JSON list of {type, kind, reason, start, end}, as last cut
+    ALTER TABLE episodes ADD COLUMN ads_kept TEXT;  -- JSON list of [start, end]: stretches kept on the timeline
+    ALTER TABLE episodes ADD COLUMN ads_check TEXT;  -- NULL: nobody asked; waiting, done, too much, failed
+    ALTER TABLE episodes ADD COLUMN ads_note TEXT;  -- why it was not read, or not cut
+    ALTER TABLE episodes ADD COLUMN ads_tries INTEGER NOT NULL DEFAULT 0;  -- failed ones in a row
+    ALTER TABLE episodes ADD COLUMN ads_next_at REAL;  -- not before this
+    ALTER TABLE episodes ADD COLUMN ads_hold_until REAL;  -- out of the private feeds until it is read, or this
+    CREATE INDEX episodes_to_read ON episodes(ads_next_at) WHERE ads_check = 'waiting';
+    """,
 ]
 
 

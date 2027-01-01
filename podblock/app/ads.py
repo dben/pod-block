@@ -1,10 +1,10 @@
 """Ads found by reading the transcript: a language model is asked which lines of an episode are ads.
 
-A test, before anything is cut by it (`podblock ads`). Fingerprints only find
-what has played before, so they miss an ad's first airing and one its host
-words differently each time; someone reading the transcript would spot both.
-How well a model does is measured by ad_scores.py. Nothing here changes what
-is cut.
+Fingerprints only find what has played before, so they miss an ad's first
+airing and one its host words differently each time; someone reading the
+transcript would spot both. This is the question and the answer; what is cut
+from it is up to reading.py, and ad_job.py runs it. `podblock ads` asks
+without cutting anything, and ad_scores.py measures how well a model did.
 
 The words heard in the download (captions.py) are put into short numbered
 lines (`lines`), which the model is sent with the show's and the episode's
@@ -186,12 +186,15 @@ def merge(found: list[Ad]) -> list[Ad]:
     return out
 
 
-def find(said: list[Line], show: str | None, title: str | None, model) -> Found:
-    """Ask the model (llm.py, `Cached`) for the ads in an episode's lines."""
+def find(said: list[Line], show: str | None, title: str | None, model, progress=None) -> Found:
+    """Ask the model (llm.py, `Cached`) for the ads in an episode's lines. `progress` is told how much of it has
+    been read before each question after the first."""
     ads: list[Ad] = []
     usage: dict[str, int] = {}
     asked = windows(len(said))
     for first, last in asked:
+        if progress and first > 1:
+            progress(first / len(said))
         sent = (INSTRUCTIONS, question(said, first, last, show, title), SCHEMA)
         answer: Answer = model.ask(*sent)
         ads += check(answer.text, first, last)

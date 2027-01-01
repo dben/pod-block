@@ -41,6 +41,10 @@ again with what it finds.
 When the service has speakers turned on, it also says who speaks when; those
 turns are saved beside the captions (`speakers.py`) for `podblock speakers`
 to compare with the repeats found. They don't go into the captions yet.
+
+An episode waiting to be read for ads (reading.py) is transcribed too, whatever
+its feed gives: only captions made from the download say what was heard in it,
+and when. Once they are saved, the reading is queued.
 """
 
 from __future__ import annotations
@@ -58,7 +62,7 @@ import requests
 import urllib3
 
 from ..timing import Timer
-from . import chapters, missing, phrases, speakers
+from . import chapters, missing, phrases, reading, speakers
 from .config import Settings
 from .db import transaction
 from .jobs import Context, enqueue, enqueue_task
@@ -93,14 +97,16 @@ class _Busy(Exception):
 
 def wanted(ep: sqlite3.Row, settings: Settings, force: bool = False, check: bool = False) -> bool:
     """Whether an episode should get captions: the service is set, it has a download, and no timed transcript
-    (or, with `force`, whatever it has; with `check`, a feed transcript with nothing heard to check it by)."""
+    (or, with `force` or `check`, whatever it has)."""
     return bool(settings.whisper_url and ep["original_path"] and Path(ep["original_path"]).exists()
-                and (force or not json.loads(ep["transcripts"] or "[]") or (check and missing.needs_words(ep))))
+                and (force or not json.loads(ep["transcripts"] or "[]") or check))
 
 
 def _checking(db: sqlite3.Connection, settings: Settings, ep: sqlite3.Row) -> bool:
-    """Whether the episode's feed transcript is to be checked against what is heard (missing.py)."""
-    return missing.needs_words(ep) and missing.enabled(db, settings, ep["podcast_id"])
+    """Whether what is heard in the download is wanted beside the feed's transcript: to check that against it
+    (missing.py), or to read for ads (reading.py)."""
+    return ((missing.needs_words(ep) and missing.enabled(db, settings, ep["podcast_id"]))
+            or reading.needs_words(db, settings, ep))
 
 
 def queue(db: sqlite3.Connection, settings: Settings, episode_ids: list[int], user_id: int | None,
@@ -370,8 +376,8 @@ def run(ctx: Context, settings: Settings) -> None:
         saved["speakers"] = str(speakers.save(stem, heard["speakers"], heard["options"]))
     before = json.loads(ep["transcripts"] or "[]")
     # A checked show's feed transcripts stay, unserved, to check what was heard against (missing.py).
-    reference = [{**t, "reference": True} for t in before if not t.get("made")] if (
-        check or missing.enabled(ctx.db, settings, ep["podcast_id"])) else []
+    compare = missing.enabled(ctx.db, settings, ep["podcast_id"])
+    reference = [{**t, "reference": True} for t in before if not t.get("made")] if check or compare else []
     with transaction(ctx.db):
         now = ctx.db.execute("SELECT state, original_path, transcripts FROM episodes WHERE id = ?",
                              (episode_id,)).fetchone()
@@ -385,13 +391,14 @@ def run(ctx: Context, settings: Settings) -> None:
     log.info("captions for episode %d: %d segments, %s%s%s", episode_id, len(heard["segments"]),
              heard["language"] or "language unknown",
              f", {len({t[2] for t in heard['speakers']})} speakers" if heard["speakers"] else "",
-             ", checked against the feed's transcript" if reference else "")
-    if reference and now["state"] == READY:
+             ", checked against the feed's transcript" if reference and compare else "")
+    if reference and compare and now["state"] == READY:
         enqueue(ctx.db, "process", [episode_id], ctx.job["requested_by"], skip_ready=False,
                 payload=json.dumps({"recut": True}), note="Waiting to be cut again: its transcript was checked")
     else:
         phrases.requeue(ctx.db, ep["podcast_id"], ctx.job["requested_by"], [episode_id],
                         note="Waiting to be cut again: an intro or outro phrase was heard")
+    reading.queue(ctx.db, settings, [episode_id], ctx.job["requested_by"])
 
 
 def forget(db: sqlite3.Connection, episode_id: int) -> None:

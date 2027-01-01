@@ -50,9 +50,10 @@ STEPS = {
     "captions.wait": ("Wait for a transcriber", "tries"),
     "captions.transcribe": ("Transcribe", None),
     "captions.speakers": ("Who speaks when", None),
+    "read": ("Ask the model", "tokens"),
 }
 KINDS = {"process": "Download and cut", "recut": "Cut again", "edit": "Edits", "unlearn": "Forget filtered",
-         "captions": "Captions"}
+         "captions": "Captions", "ads": "Ads by reading"}
 
 
 def kind_of(job: sqlite3.Row) -> str:

@@ -1,4 +1,4 @@
-"""Asking a language model for an answer in a fixed JSON shape, for the ad finder's test (ads.py).
+"""Asking a language model for an answer in a fixed JSON shape, for finding ads (ads.py).
 
 Two ways to reach one, each with `name`, which says what answers, and `ask`:
 
@@ -8,6 +8,9 @@ Two ways to reach one, each with `name`, which says what answers, and `ask`:
   apps and plugins turned off, none of the user's own settings, and only the
   environment it needs to run. An answer that used a tool anyway is refused.
 - `Endpoint` posts to any OpenAI-compatible server's /chat/completions.
+
+Another way needs only the same two, and a name in `BACKENDS`. `configured`
+makes the one the settings name.
 
 Neither reads or keeps a login: Codex finds its own, and the endpoint's key
 comes from the environment.
@@ -25,6 +28,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import requests
+
+from .config import BACKENDS, Settings
+
+__all__ = ["BACKENDS", "Answer", "Cached", "Codex", "Endpoint", "LimitReached", "ModelError", "backend", "configured"]
 
 TIMEOUT = 900  # seconds to wait for an answer
 CODEX_OFF = ("shell_tool", "view_image", "apps", "plugins", "hooks", "goals", "multi_agent", "image_generation",
@@ -154,19 +161,27 @@ class Endpoint:
             "reasoning": (used.get("completion_tokens_details") or {}).get("reasoning_tokens", 0)} if used else {})
 
 
-BACKENDS = ("codex", "endpoint")
-
-
 def backend(name: str, model: str | None = None, effort: str | None = None) -> Codex | Endpoint:
+    """The one a command names."""
     return Codex(model, effort) if name == "codex" else Endpoint.from_env(model)
+
+
+def configured(settings: Settings) -> Codex | Endpoint:
+    """The one the app's settings name (`PODBLOCK_LLM`)."""
+    if settings.llm == "codex":
+        return Codex(settings.llm_model, settings.llm_effort)
+    if settings.llm == "endpoint" and settings.llm_url and settings.llm_model:
+        return Endpoint(settings.llm_url, settings.llm_model, settings.llm_key)
+    raise ModelError("no language model is set (PODBLOCK_LLM)")
 
 
 class Cached:
     """A model whose answers are kept in a folder, one file each, so the same question is only asked once. Only
     answers the caller found good (`keep`) are kept. A file holds the answer and its usage, not the question."""
 
-    def __init__(self, model, folder: Path):
+    def __init__(self, model, folder: Path, fresh: bool = False):
         self.model, self.folder, self.name = model, folder, model.name
+        self.fresh = fresh  # ask again even where there is an answer, and keep the new one
         self.asked = 0  # questions that went to the model
 
     def _path(self, *question) -> Path:
@@ -174,7 +189,7 @@ class Cached:
 
     def ask(self, instructions: str, text: str, schema: dict) -> Answer:
         path = self._path(instructions, text, schema)
-        if path.exists():
+        if path.exists() and not self.fresh:
             kept = json.loads(path.read_text(encoding="utf-8"))
             return Answer(kept["answer"], kept["usage"])
         self.asked += 1
@@ -182,7 +197,7 @@ class Cached:
 
     def keep(self, answer: Answer, instructions: str, text: str, schema: dict) -> None:
         path = self._path(instructions, text, schema)
-        if path.exists():
+        if path.exists() and not self.fresh:
             return
         self.folder.mkdir(parents=True, exist_ok=True)
         tmp = path.with_name(path.name + ".part")
