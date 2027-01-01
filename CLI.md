@@ -31,6 +31,7 @@ podblock report --feed "$FEED"        # repeated sections in the newest episode
 | `podcast P [--outro-bed]` | Show or change a podcast's settings (see "Outros read over music" below). |
 | `breaks [EPISODE_ID...]` | Ad breaks found in stored episodes. |
 | `show ID` | Where a block occurs. |
+| `ads EPISODE_ID...` | A test: ask a language model which parts of an episode's captions are ads, and compare them with what is cut (see "Ads by reading" below). Changes nothing. |
 | `speakers EPISODE_ID [--threshold T] [--count N]` | Who speaks when in an episode, beside its repeats: the turns saved with its captions, or, given options, asked of the transcription service (`--whisper URL`, else `$PODBLOCK_WHISPER_URL`). See `whisper/README.md`. |
 | `type ID TYPE` | Set a block's type by hand (see "Blocks" in `HOW-IT-WORKS.md`). `auto` hands it back to automatic tagging. |
 | `label ID TEXT` | Give a block a name. |
@@ -113,6 +114,42 @@ changes it; the web app follows it once set.
 podblock podcast "My Show" --outro-bed
 podblock report --feed https://example.com/my-show.rss
 ```
+
+## Ads by reading
+
+Fingerprints find an ad once it has played before, so they miss its first
+airing, and one the host words differently each time. `podblock ads` tests
+whether a language model can find those by reading the episode's captions. It
+only measures: it opens the database read-only, and no episode is cut by it.
+
+```sh
+podblock ads 12 15                                 # with the Codex CLI, signed in as you
+podblock ads 12 15 --judged judged.json            # score again, from the saved answers
+```
+
+The episodes need captions made from their download ("Captions" in
+[`README.md`](README.md)); a feed's own transcript can leave the ads out. The
+model is sent the show's and episode's titles and the words, in numbered lines,
+and answers with line numbers; the captions' times say when those are.
+
+For each episode it prints what the model marked, with the words at each edge,
+then every stretch where the model and the cuts disagree, with its words.
+Cuts aren't the truth about ads (they include themes, and miss new ads), so
+what the model marked that isn't cut counts as "to judge", neither right nor
+wrong. Once you have read one, put your verdict in a file for `--judged`:
+
+```json
+[{"episode": 12, "start": 1409.5, "end": 1473.0, "ad": true, "note": "anything"}]
+```
+
+| Option | |
+| --- | --- |
+| `--backend codex` | The [Codex CLI](https://github.com/openai/codex), using its own login and plan (the default). It runs in an empty folder with a read-only sandbox, and its shell, web search and apps off. |
+| `--backend endpoint` | Any OpenAI-compatible server: `PODBLOCK_LLM_URL` (up to `/v1`), `PODBLOCK_LLM_MODEL`, and `PODBLOCK_LLM_KEY` if it needs a key. |
+| `--model`, `--effort` | Which model, and how hard Codex's should think. |
+| `--answers DIR` | Where answers are kept, so the same question is only paid for once (default `ad-answers` in the data folder). |
+| `--full` | Every word of each disagreement, not just its ends. |
+| `--json` | A line of JSON for each episode. |
 
 ## Keeping it small
 

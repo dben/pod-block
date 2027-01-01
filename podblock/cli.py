@@ -303,6 +303,123 @@ def cmd_speakers(args, store: Store, paths: Paths) -> None:
         print(speakers.report(found["turns"], sections, found.get("options")))
 
 
+def cmd_ads(args, store: None, paths: Paths) -> None:
+    """Ask a language model for the ads in episodes, and compare them with what is cut. Only reads the database."""
+    import sqlite3
+    from dataclasses import asdict
+
+    from .app import ad_scores, ads, llm  # the app's own, as the words are its captions'
+
+    if not paths.db.exists():
+        sys.exit(f"podblock: there is no database at {paths.db}")
+    try:
+        decisions = ad_scores.judged(args.judged) if args.judged else {}
+        model = llm.Cached(llm.backend(args.backend, args.model, args.effort),
+                           args.answers or paths.root / "ad-answers")
+    except (ValueError, llm.ModelError) as e:
+        sys.exit(f"podblock: {e}")
+    db = sqlite3.connect(f"{paths.db.resolve().as_uri()}?mode=ro", uri=True)
+    db.row_factory = sqlite3.Row
+    done, failed = [], 0
+    try:
+        for ep_id in dict.fromkeys(args.episode_ids):
+            ep = db.execute("SELECT e.*, p.name AS show FROM episodes e LEFT JOIN podcasts p ON p.id = e.podcast_id "
+                            "WHERE e.id = ?", (ep_id,)).fetchone()
+            try:
+                if ep is None:
+                    raise ads.AdError("there is no such episode")
+                said = ads.lines(ads.heard(ep))
+                before = model.asked
+                found = ads.find(said, ep["show"], ep["title"], model)
+            except llm.LimitReached as e:
+                print(f"podblock: stopped at #{ep_id}: {e}", file=sys.stderr)
+                failed += 1
+                break
+            except (ads.AdError, llm.ModelError) as e:
+                print(f"podblock: #{ep_id}: {e}", file=sys.stderr)
+                failed += 1
+                continue
+            saved = db.execute("SELECT report FROM reports WHERE episode_id = ?", (ep_id,)).fetchone()
+            edits = db.execute("SELECT start, end FROM edits WHERE episode_id = ?", (ep_id,)).fetchall()
+            cut = ad_scores.reference(ep, json.loads(saved["report"]) if saved else None, edits)
+            score = ad_scores.score(found.ads, cut, said, ep["duration"] or said[-1].end, decisions.get(ep_id, []))
+            done.append((found, score))
+            if args.json:
+                print(json.dumps({"episode": ep_id, "show": ep["show"], "title": ep["title"], "model": model.name,
+                                  "calls": found.calls, "asked": model.asked - before, **asdict(found),
+                                  "score": asdict(score)}))
+            else:
+                print_ads(ep, said, found, score, full=args.full, asked=model.asked - before)
+    finally:
+        db.close()
+    if len(done) > 1 and not args.json:
+        print_ad_totals(done)
+    if failed:
+        sys.exit(1)
+
+
+def _edge_words(said, first: int, last: int) -> tuple[str, str]:
+    """The words either side of where lines `first` to `last` start, and of where they end."""
+    def words(lines, n):
+        found = " ".join(line.text for line in lines).split()
+        return " ".join(found[:n] if n > 0 else found[n:]) or "-"
+
+    inside = said[first - 1:last]
+    return (f"{words(said[max(0, first - 4):first - 1], -6)} [ {words(inside, 10)}",
+            f"{words(inside, -10)} ] {words(said[last:last + 3], 6)}")
+
+
+def print_ads(ep, said, found, score, full: bool, asked: int) -> None:
+    print(f"#{ep['id']} {ep['show']}: {ep['title']} ({fmt_time(score.duration)})")
+    for ad in found.ads:
+        starts, ends = _edge_words(said, ad.first, ad.last)
+        print(f"  {fmt_time(ad.start):>8} - {fmt_time(ad.end):>8}  ({fmt_time(ad.end - ad.start):>5})  {ad.kind}: "
+              f"{ad.reason}\n      starts  {starts}\n      ends    {ends}")
+    if not found.ads:
+        print("  No ads found.")
+    for name, stretches in (("Marked, and not known to be an ad", score.extra),
+                            ("Cut or judged an ad, and not marked", score.lost)):
+        if stretches:
+            print(f"  {name}:")
+        for s in stretches:
+            words = s.text.split()
+            text = s.text if full or len(words) <= 40 else f"{' '.join(words[:20])} ... {' '.join(words[-20:])}"
+            print(f"    {fmt_time(s.start):>8} - {fmt_time(s.end):>8}  ({s.end - s.start:.0f}s, {s.kind or 'judged'})  "
+                  f"{text or '(nobody speaks)'}")
+    print_ad_score(score, found.usage, asked)
+    print()
+
+
+def print_ad_score(score, usage: dict[str, int], asked: int) -> None:
+    print(f"  Marked {score.marked:.0f}s: {score.right:.0f}s ads ({score.new:.0f}s of them not cut now), "
+          f"{score.wrong:.0f}s wrong, {score.unsure:.0f}s to judge. "
+          f"Missed {score.missed:.0f}s of ads, and {score.quiet:.0f}s where nobody speaks.")
+    for what, kinds in (("Marked of what is cut", {k: f"{b:.0f}/{a:.0f}s" for k, (a, b) in score.by_cut.items()}),
+                        ("Ads/wrong/to judge", {k: f"{v['right']:.0f}/{v['wrong']:.0f}/{v['unsure']:.0f}s"
+                                                for k, v in score.by_kind.items()})):
+        if kinds:
+            print(f"  {what}: " + ", ".join(f"{k} {v}" for k, v in kinds.items()))
+    if score.edges:
+        off = sorted(abs(e) for e in score.edges)
+        print(f"  Edges: {len(off)} beside a cut's, {off[len(off) // 2]:.1f}s off in the middle, {off[-1]:.1f}s at "
+              f"most; {score.loose} with no cut's near")
+    hours = score.duration / 3600
+    if usage and hours:
+        print(f"  Tokens: {usage['input']:,} in ({usage['cached']:,} cached), {usage['output']:,} out "
+              f"({usage['reasoning']:,} reasoning); {(usage['input'] + usage['output']) / hours:,.0f} an hour of audio"
+              f"{'' if asked else '; all from saved answers'}")
+
+
+def print_ad_totals(done) -> None:
+    from .app.ad_scores import total
+
+    found = [f for f, _ in done]
+    usage = {k: sum(f.usage.get(k, 0) for f in found) for k in ("input", "cached", "output", "reasoning")}
+    all_of = total([s for _, s in done])
+    print(f"All {len(done)} episodes ({fmt_time(all_of.duration)}), {sum(len(f.ads) for f in found)} ads marked:")
+    print_ad_score(all_of, usage if any(f.usage for f in found) else {}, asked=1)
+
+
 def cmd_type(args, store: Store, paths: Paths) -> None:
     if store.segment(args.segment_id) is None:
         sys.exit(f"No segment #{args.segment_id}")
@@ -515,6 +632,21 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_speakers)
 
+    p = sub.add_parser("ads", help="a test: ask a language model which parts of an episode's captions are ads, and "
+                                   "compare them with what is cut; only reads the database")
+    p.add_argument("episode_ids", type=int, nargs="+", metavar="EPISODE_ID")
+    p.add_argument("--backend", choices=("codex", "endpoint"), default="codex",
+                   help="the Codex CLI, or an OpenAI-compatible server at $PODBLOCK_LLM_URL (default: %(default)s)")
+    p.add_argument("--model", help="the model to ask (default: Codex's own, or $PODBLOCK_LLM_MODEL)")
+    p.add_argument("--effort", help="how hard Codex's model should think, e.g. low, medium or high")
+    p.add_argument("--answers", type=Path, metavar="DIR",
+                   help="where answers are kept, so the same question is asked once (default: DATA_DIR/ad-answers)")
+    p.add_argument("--judged", type=Path, metavar="FILE",
+                   help='stretches a person judged: a JSON list of {"episode", "start", "end", "ad": true or false}')
+    p.add_argument("--full", action="store_true", help="print every word of each disagreement")
+    p.add_argument("--json", action="store_true", help="print a line of JSON for each episode")
+    p.set_defaults(func=cmd_ads, read_only=True)
+
     p = sub.add_parser("type", help="set a block's type; intro, outro and show apply to its own "
                                     "podcast only, the rest to every podcast; ignored marks a false "
                                     "positive, which is then never reported")
@@ -577,6 +709,9 @@ def main(argv: list[str] | None = None) -> None:
     logging.basicConfig(level=logging.INFO if args.verbose else logging.WARNING,
                         format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
     paths = Paths(args.data_dir)
+    if getattr(args, "read_only", False):  # opens the database itself: opening a store can change one
+        args.func(args, None, paths)
+        return
     try:
         store = open_store(args, paths)
     except StoreError as e:
