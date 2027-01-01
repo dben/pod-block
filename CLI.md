@@ -148,7 +148,8 @@ wrong. Once you have read one, put your verdict in a file for `--judged`:
 | --- | --- |
 | `--backend codex` | The [Codex CLI](https://github.com/openai/codex), using its own login and plan (the default). It runs in an empty folder with a read-only sandbox, and its shell, web search and apps off. |
 | `--backend endpoint` | Any OpenAI-compatible server: `PODBLOCK_LLM_URL` (up to `/v1`), `PODBLOCK_LLM_MODEL`, and `PODBLOCK_LLM_KEY` if it needs a key. |
-| `--model`, `--effort` | Which model, and how hard Codex's should think. |
+| `--backend chatgpt` | The ChatGPT account signed in to on the web app's Account page, and its plan. |
+| `--model`, `--effort` | Which model, and how hard Codex's or ChatGPT's should think. |
 | `--answers DIR` | Where answers are kept, so the same question is only paid for once (default `ad-answers` in the data folder). |
 | `--full` | Every word of each disagreement, not just its ends. |
 | `--json` | A line of JSON for each episode. |

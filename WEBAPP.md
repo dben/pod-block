@@ -59,10 +59,10 @@ Others:
 | `PODBLOCK_WORKERS` | threads running jobs (default 1). Fingerprinting takes about 0.3 GB and one core per thread |
 | `PODBLOCK_WHISPER_URL` | the transcription service, e.g. `http://pod-block-whisper:9000`; when set, downloads without a timed transcript get captions (`whisper/README.md`) |
 | `PODBLOCK_CAPTION_WORKERS` | captions jobs at once (default 1); set it to the transcription service's replicas |
-| `PODBLOCK_LLM` | the language model that reads captions for ads: `endpoint`, `codex` or `none`. Unset, it is `endpoint` once the two below are set, else none (see [Ads found by reading](#ads-found-by-reading)) |
-| `PODBLOCK_LLM_URL`, `PODBLOCK_LLM_MODEL` | an OpenAI-compatible server's address, up to `/v1`, and the model to ask there. For `codex`, the model is optional |
+| `PODBLOCK_LLM` | the language model that reads captions for ads: `chatgpt`, `endpoint`, `codex` or `none`. Unset, it is `endpoint` once the two below are set, else `chatgpt`, which does nothing until the admin signs in (see [Ads found by reading](#ads-found-by-reading)) |
+| `PODBLOCK_LLM_URL`, `PODBLOCK_LLM_MODEL` | an OpenAI-compatible server's address, up to `/v1`, and the model to ask there. For `codex` and `chatgpt`, the model is optional; set, it overrides the one picked on the Account page |
 | `PODBLOCK_LLM_KEY` | its key, if it needs one |
-| `PODBLOCK_LLM_EFFORT` | how hard Codex's model should think, e.g. `low` |
+| `PODBLOCK_LLM_EFFORT` | how hard Codex's or ChatGPT's model should think, e.g. `low` (ChatGPT's default) |
 | `PODBLOCK_JOBS` | where jobs run: `process` (default, a `podblock worker` that `serve` starts), `threads` (inside `serve`) or `none` (run `podblock worker` yourself; only one may run) |
 | `FORWARDED_ALLOW_IPS` | Uvicorn's own: which proxies to trust for `X-Forwarded-*` headers; set it to the ingress's address range |
 
@@ -287,6 +287,13 @@ gets a `captions` job once it is cut (`podblock/app/captions.py`).
   episode stays ready and editable meanwhile. Captions jobs take worker
   threads of their own (`PODBLOCK_CAPTION_WORKERS`, one per transcription
   replica).
+- "Keep new episodes out of the feeds until their captions are done" (off by
+  default, in a show's settings) holds each new episode from its first cut
+  until its captions are made, and until any cut they bring about is. Captions
+  that fail or are cancelled let it in without them, and so do 24 hours. An
+  episode that needs none, as its feed's transcript will do, isn't held, nor
+  is one that was already out. The web app shows it throughout, marked Held
+  for captions.
 - Each word's time is saved beside the captions too, for intro and outro
   phrases.
 - When the service has speakers on, the turns it finds are saved beside
@@ -342,8 +349,8 @@ A fingerprint finds an ad once it has played before, so a new ad, or one
 the host words afresh each week, is missed. A language model can find those
 by reading the captions (`podblock/app/reading.py`, `podblock/app/ad_job.py`).
 
-- **Turning it on.** It is off for every show. With a model set
-  (`PODBLOCK_LLM_*`) and a transcriber, a show's settings have "Cut ads a
+- **Turning it on.** It is off for every show. With a model (ChatGPT signed
+  in to, or `PODBLOCK_LLM_*` set) and a transcriber, a show's settings have "Cut ads a
   language model finds in the captions". From then on each new download is
   read. Episodes downloaded before aren't, unless you press "Read them all"
   there, or "Read for ads" on an episode's page.
@@ -382,10 +389,40 @@ by reading the captions (`podblock/app/reading.py`, `podblock/app/ad_job.py`).
 - **Saved answers.** The model's answers are kept under `ad-answers` in the
   data folder, so a job cut short doesn't pay for the same question twice.
   Read again asks afresh.
-- **The models.** `endpoint` is any OpenAI-compatible server. `codex` is the
+- **The models.** `chatgpt` is the admin's ChatGPT plan (next section).
+  `endpoint` is any OpenAI-compatible server. `codex` is the
   [Codex CLI](https://github.com/openai/codex), installed and signed in where
-  the worker runs; the image doesn't have it. `podblock ads` tries either on
-  episodes you choose and cuts nothing (see [`CLI.md`](CLI.md)).
+  the worker runs; the image doesn't have it. `podblock ads` tries any of them
+  on episodes you choose and cuts nothing (see [`CLI.md`](CLI.md)).
+
+### Signing in with ChatGPT
+
+The admin's Account page signs in to ChatGPT, so that reading captions uses
+that account's plan, with no API key (`podblock/app/chatgpt.py`). It is
+OpenAI's [Sign in with ChatGPT for open-source
+apps](https://developers.openai.com/siwc/token-sharing-open-source), which is
+in preview and may change.
+
+- **Coming back.** ChatGPT sends the browser to 127.0.0.1 and nowhere else.
+  Opened at `http://localhost` or `http://127.0.0.1`, pod-block gets it
+  there. Opened anywhere else, the browser ends on a page that can't load, and
+  its address is pasted into the Account page, within 15 minutes.
+- **What it allows.** Asking models on the plan, and seeing the account's name
+  and email address. Your chats aren't part of it. Questions are sent with no
+  tools, and with storing them turned off.
+- **Whose plan.** One account for the whole pod-block. Any user can turn
+  reading on for a show, and it all counts against that plan. ChatGPT's
+  [usage settings](https://chatgpt.com/settings/usage) show it. At the plan's
+  limit, reading stops for an hour at a time.
+- **The model.** Picked on the Account page from those the account has.
+- **Where it's kept.** In `chatgpt.json` in the data folder, which only the
+  app's user can read. Anyone with that file can use the plan through it, so
+  leave it out of backups others can read; without it, you sign in again.
+- **When it ends.** It is renewed as it's used. A month unused, or
+  disconnected in ChatGPT, it ends: the Account page says so, and episodes
+  waiting to be read are tried again once you sign in.
+- **Signing out.** Has OpenAI end the sign-in and deletes the tokens. Nothing
+  more is read until you sign in again.
 
 ### Filters
 
@@ -571,7 +608,8 @@ The Settings tab, shared by everyone who follows the show:
 | Download new episodes as they appear | off |
 | Leave cleaned-up episodes in the feed | off (see [On demand](#on-demand)) |
 | Cut what the feed's transcript leaves out | on when the feed has transcripts and a transcriber is set |
-| Cut ads a language model finds in the captions | off; shown when a model and a transcriber are set (see [Ads found by reading](#ads-found-by-reading)) |
+| Keep new episodes out of the feeds until their captions are done | off; shown when a transcriber is set (see [Captions](#captions)) |
+| Cut ads a language model finds in the captions | off; shown when there is a model and a transcriber (see [Ads found by reading](#ads-found-by-reading)) |
 | Of those, leave in promos for other shows and the show's own plugs | off |
 | Keep new episodes out of the feeds until they've been read | off |
 
@@ -745,7 +783,7 @@ without the web app's extras.
 
 ### Data model
 
-The app's tables and columns, added by migrations 1 to 23 in
+The app's tables and columns, added by migrations 1 to 24 in
 `podblock/app/db.py`, beside the detector's (see "Data" in `HOW-IT-WORKS.md`):
 
 ```
@@ -768,7 +806,8 @@ podcasts  + author, description, image_url, link, language, categories (JSON), e
             on_demand,                                       -- cleaned-up episodes stay in feeds (private_feeds.py)
             intro_phrases, outro_phrases,                    -- JSON lists (phrases.py)
             transcript_check,                                -- NULL: on when its feed has transcripts
-            read_ads, leave_promos, hold_for_ads             -- ads found by reading (reading.py)
+            read_ads, leave_promos, hold_for_ads,            -- ads found by reading (reading.py)
+            hold_for_captions                                -- new episodes wait for them (captions.py)
 episodes  + pub_ts, summary, image_url, link, audio_type, audio_length, feed_duration,
             season, episode_number, episode_type, explicit,
             item_xml,                                        -- raw <item>
@@ -788,6 +827,7 @@ episodes  + pub_ts, summary, image_url, link, audio_type, audio_length, feed_dur
             ads_cut, ads_kept,                               -- those as last cut, and the spans kept
             ads_check, ads_note, ads_tries, ads_next_at,     -- waiting, done, too much or failed; why; when next
             ads_hold_until,                                  -- out of the feeds until then, or until it's read
+            captions_hold_until,                             -- or until it has captions
             ready_at, expired_at                             -- the retention clock
 
 jobs(id, kind, episode_id, state, step, progress, error, cancel_requested, attempts,
@@ -825,7 +865,7 @@ only looks at fingerprinted ones, so they don't affect it.
 | `GET /podcasts/{id}?view=&q=&page=&tab=` | yes | show header and a tab: episodes (`view` = active, archived, downloaded, grabbed or filtered), `feed`, `filters` or `settings`; `partial=1` gives only the rows |
 | `POST /podcasts/{id}/refresh` | yes | refresh now |
 | `POST /podcasts/{id}/episodes` | yes | `action` on `ids`: archive, unarchive, archive_older, download, reprocess, keep, unkeep or archive_expired; JSON when asked |
-| `POST /podcasts/{id}/settings` | yes | clean-up days, refresh interval, gap, auto-download, `sort` (newest or oldest), the transcript check, ads found by reading |
+| `POST /podcasts/{id}/settings` | yes | clean-up days, refresh interval, gap, auto-download, `sort` (newest or oldest), the transcript check, waiting for captions, ads found by reading |
 | `POST /podcasts/{id}/read-ads` | yes | read its downloaded episodes that never were |
 | `POST /podcasts/{id}/subscribe` | yes | `on` = true or false: put it on your home page or take it off |
 | `POST /podcasts/{id}/feed-token` | yes | new address for your own private feed |
@@ -849,6 +889,8 @@ only looks at fingerprinted ones, so they don't affect it.
 | `POST /episodes/{id}/keep` | yes | keep it or stop keeping it |
 | `GET /jobs`, `POST /jobs/{id}/cancel`, `POST /jobs/{id}/retry` | yes | job queue |
 | `GET /account`, `POST /account/password` | yes | change your own password |
+| `POST /chatgpt/start`, `GET /auth/callback`, `POST /chatgpt/finish` | admin; the callback no | sign in with ChatGPT: off to it, back from it, and back with the `address` pasted. The callback goes by the sign-in's secret `state` |
+| `POST /chatgpt/model`, `POST /chatgpt/sign-out` | admin | the `model` to ask; sign out |
 | `GET /users`, `POST /users` | admin | list users; add one (`username`, `password`) |
 | `POST /users/{id}/password`, `POST /users/{id}/remove` | admin | new password; remove |
 | `GET /downloads?sort=` | admin | every download on disk, with sizes |

@@ -121,7 +121,7 @@ block:
 - **Missing from the transcript**: speech in the download that the feed's own
   transcript doesn't have.
 - **Found by reading**: a language model marks the ads in the captions. Off
-  until you set a model and turn it on for a show.
+  until you give it a model and turn it on for a show.
 
 They are cut from that episode only, and nothing is learned from them for
 others. See [`WEBAPP.md`](WEBAPP.md#missing-from-the-transcript).

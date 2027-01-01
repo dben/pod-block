@@ -198,6 +198,10 @@ episode's player, as a feed's own timed transcript does, and go into your
 private feed, timed to the cut audio.
 With speakers turned on, each line is lettered by who says it.
 
+An app can fetch a new episode before its captions are made. **Keep new
+episodes out of the feeds until their captions are done**, in a show's
+Settings, holds it back until then, for 24 hours at most.
+
 Shows that put their ads in after recording often have a feed transcript
 that leaves the ads out. With captions on, pod-block compares the two and
 cuts the speech the feed's transcript doesn't have. A checkbox in the show's
@@ -208,8 +212,16 @@ Settings turns this off.
 ### 8. Ads found by reading (optional)
 
 An ad nobody has heard before can't be found by its sound. With captions on,
-a language model can find it by reading them. Point pod-block at any
-OpenAI-compatible server:
+a language model can find it by reading them.
+
+To use your ChatGPT plan, log in as the admin and press **Continue with
+ChatGPT** on the Account page. ChatGPT can only send your browser back to your
+own computer, so unless pod-block runs there you end up on a page that won't
+load: paste its address into the Account page to finish. Any user can turn
+reading on for a show, and it all counts against the plan of the account
+signed in to.
+
+Or point pod-block at any OpenAI-compatible server:
 
 | Env var | |
 | --- | --- |
@@ -219,7 +231,7 @@ OpenAI-compatible server:
 
 Then turn on **Cut ads a language model finds in the captions** in a show's
 Settings. It's off for every show until you do. Each new download's captions,
-with the show's and episode's titles, are sent to that server; an hour of
+with the show's and episode's titles, are sent to the model; an hour of
 talk is about 23,000 tokens. Episodes you already have are only read when you
 ask.
 
