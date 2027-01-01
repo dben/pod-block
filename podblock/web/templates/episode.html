@@ -54,6 +54,26 @@
           </form>
           {% if captions %}<button class="btn btn-ghost btn-sm" type="button" data-captions-toggle aria-pressed="true" hidden>Captions</button>{% endif %}
         </div>
+        {% if ads %}
+        {% set trying = ads.check == 'waiting' and not ads.note %}
+        <div class="keep-row">
+          <p class="hint">
+            {% if trying %}Waiting to be read for ads. It's cut again if there are any.
+            {% elif ads.check == 'waiting' %}Not read for ads yet. {{ ads.note }}{% if ads.next_at %} It's tried again {{ ads.next_at|until }}.{% endif %}
+            {% elif ads.check == 'too much' %}Read for ads, but none of them cut. {{ ads.note }}
+            {% elif ads.check == 'failed' %}Couldn't be read for ads. {{ ads.note }}
+            {% elif ads.found is not none %}Read for ads: {{ ads.found|plural('ad') if ads.found else 'none' }} found.
+            {% else %}Not read for ads, as it was downloaded before that was turned on.
+            {% endif %}
+            {% if ads.held %}It's out of the feeds until it's read, and back {{ ads.held|until }} whatever happens.{% endif %}
+          </p>
+          {% if can_read and not trying %}
+          <form method="post" action="/episodes/{{ e.id }}/read-ads">
+            <button class="btn btn-ghost btn-sm" type="submit">{{ 'Read for ads' if ads.found is none else 'Read again' }}</button>
+          </form>
+          {% endif %}
+        </div>
+        {% endif %}
         {% set ex = expires(e) %}
         <div class="keep-row">
           <p class="hint">
@@ -150,7 +170,7 @@
       </div>
     </div>
     <ul class="tl-legend" aria-label="Colours">
-      {% for k, label in [('intro', 'Intro'), ('outro', 'Outro'), ('break', 'Ad break'), ('repeated', 'Repeat'), ('show', 'Local'), ('ignored', 'Kept'), ('manual', 'Cut by hand')] %}
+      {% for k, label in [('intro', 'Intro'), ('outro', 'Outro'), ('break', 'Ad break'), ('repeated', 'Repeat'), ('show', 'Local'), ('read', 'Found by reading'), ('ignored', 'Kept'), ('manual', 'Cut by hand')] if k != 'read' or timeline.ads %}
       <li class="k-{{ k }}"><span class="tl-dot"></span>{{ label }}</li>
       {% endfor %}
     </ul>

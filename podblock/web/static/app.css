@@ -626,12 +626,14 @@ button.transcript-time:hover { color: var(--accent); text-decoration: underline;
 :root {
   --type-repeated: #ffb547;
   --type-manual: #ff6fb5;
+  --type-read: #e879f9;
   --wave: #3a9e95;
   --wave-faint: #2a5f5a;
 }
 .k-intro { --c: var(--type-intro); }
 .k-outro { --c: var(--type-outro); }
 .k-break, .k-missing { --c: var(--type-ad); }
+.k-read { --c: var(--type-read); }
 .k-repeated { --c: var(--type-repeated); }
 .k-show { --c: var(--type-show); }
 .k-ignored { --c: var(--type-ignored); }

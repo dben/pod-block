@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Resp
 from pydantic import BaseModel
 
 from ... import cut
-from ...app import chapters, grabs, jobs, library, processing, states
+from ...app import ad_job, chapters, grabs, jobs, library, processing, reading, states
 from ...app.text import show_notes
 from ..deps import current_user, get_db, wake_worker
 from ..templating import flash, page
@@ -38,8 +38,8 @@ class Addition(BaseModel):
     type: str = "show"
 
 
-class MissingKeep(BaseModel):
-    """A stretch left out of the feed's transcript, kept (not cut) or cut again."""
+class Keep(BaseModel):
+    """A stretch left out of the feed's transcript, or an ad found by reading, kept (not cut) or cut again."""
     start: float
     end: float
     keep: bool
@@ -51,7 +51,8 @@ class Edits(BaseModel):
     add: list[Addition] = []
     remove: list[int] = []  # hand-made cuts to undo, by id
     delete: list[int] = []  # blocks marked by hand to delete, by id
-    missing: list[MissingKeep] = []
+    missing: list[Keep] = []
+    ads: list[Keep] = []
 
 
 def _episode(db: sqlite3.Connection, user_id: int, episode_id: int) -> sqlite3.Row:
@@ -81,6 +82,7 @@ def show_episode(request: Request, episode_id: int, user=Depends(current_user),
     report = library.report(db, episode_id)
     job = jobs.latest(db, episode_id)
     shown = processing.timeline(db, episode_id, report) if report is not None else None
+    ads = reading.status(ep, podcast)
     data = None
     if shown is not None and ep["original_path"] and Path(ep["original_path"]).exists():
         data = {**shown, "duration": ep["duration"],
@@ -90,6 +92,7 @@ def show_episode(request: Request, episode_id: int, user=Depends(current_user),
                 podcast=podcast, back=list_return_url(request, podcast["id"]), report=report, job=job,
                 notes=show_notes(ep["item_xml"]), timeline=data, cut_count=processing.cut_count(shown) if shown else 0,
                 captions=next(iter(chapters.transcripts(ep)), None) if ep["cut_path"] else None,  # timed to the cut
+                ads=ads, can_read=ads is not None and reading.available(request.app.state.settings),
                 play_needed=round(grabs.play_needed(ep["cut_duration"] or ep["duration"])))
 
 
@@ -192,6 +195,19 @@ def keep_episode(request: Request, episode_id: int, keep: bool = Form(...), user
     ep = _episode(db, user["id"], episode_id)
     library.set_kept(db, user["id"], ep["podcast_id"], [episode_id], keep)
     flash(request, "Kept: it won't be cleaned up." if keep else "No longer kept.")
+    return RedirectResponse(f"/episodes/{episode_id}", status_code=303)
+
+
+@router.post("/episodes/{episode_id}/read-ads")
+def read_ads(request: Request, episode_id: int, user=Depends(current_user),
+             db: sqlite3.Connection = Depends(get_db)) -> Response:
+    """Have a language model read the episode for ads, again if it did before."""
+    _episode(db, user["id"], episode_id)
+    if ad_job.start(db, request.app.state.settings, [episode_id], user["id"]):
+        wake_worker(request)
+        flash(request, "Reading it for ads. It's cut again if there are any new ones.")
+    else:
+        flash(request, "It can't be read now: it may be being read or cut already.", "error")
     return RedirectResponse(f"/episodes/{episode_id}", status_code=303)
 
 
