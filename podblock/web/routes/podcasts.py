@@ -208,6 +208,8 @@ def show_podcast(request: Request, podcast_id: int, view: str = "active", q: str
                        show_check=bool(request.app.state.settings.whisper_url)
                        and (missing.has_feed_transcripts(db, podcast_id) or pod["transcript_check"]),
                        can_read=reading.available(request.app.state.settings),
+                       can_caption=bool(request.app.state.settings.whisper_url),
+                       captions_hours=round(captions.HOLD_SEC / 3600),
                        hold_hours=round(reading.HOLD_SEC / 3600), unread=reading.unread(db, podcast_id))
     return page(request, "podcast.html", title=pod["name"], nav="podcasts", user=user,
                 cut_sec=library.cut_seconds(db, podcast_id),
@@ -223,7 +225,8 @@ def podcast_settings(request: Request, podcast_id: int, retention_days: int = Fo
                      max_break_minutes: float = Form(8.0), sort: str = Form("newest"), on_demand: bool = Form(False),
                      transcript_check: bool = Form(False), check_shown: bool = Form(False),
                      read_ads: bool = Form(False), leave_promos: bool = Form(False), hold_for_ads: bool = Form(False),
-                     ads_shown: bool = Form(False), user=Depends(current_user),
+                     ads_shown: bool = Form(False), hold_for_captions: bool = Form(False),
+                     captions_shown: bool = Form(False), user=Depends(current_user),
                      db: sqlite3.Connection = Depends(get_db)) -> Response:
     _podcast_or_404(db, podcast_id)
     try:
@@ -236,6 +239,8 @@ def podcast_settings(request: Request, podcast_id: int, retention_days: int = Fo
         note = " Process episodes again to cut them with the new settings." if recut else ""
         if check_shown:
             note += _save_check(request, db, podcast_id, transcript_check, user["id"])
+        if captions_shown:
+            captions.save_hold(db, podcast_id, hold_for_captions)
         if ads_shown:
             note += _save_reading(request, db, podcast_id, read_ads, leave_promos, hold_for_ads, user["id"])
         flash(request, "Saved." + note)

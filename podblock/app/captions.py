@@ -45,6 +45,11 @@ to compare with the repeats found. They don't go into the captions yet.
 An episode waiting to be read for ads (reading.py) is transcribed too, whatever
 its feed gives: only captions made from the download say what was heard in it,
 and when. Once they are saved, the reading is queued.
+
+A new episode is in the private feeds as soon as it is first cut, before its
+captions. With `podcasts.hold_for_captions`, the feeds leave it out until they
+are done (`HELD_BACK`), and until any re-cut they bring about is too. Captions
+that fail or are cancelled let it in without them.
 """
 
 from __future__ import annotations
@@ -83,6 +88,11 @@ BUSY_WAIT = (2.0, 30.0)  # seconds before asking again: the first wait, doubling
 RETRY_AFTER = 10.0  # seconds before asking once more when a transcription is cut off
 
 
+HOLD_SEC = 24 * 3600.0  # the longest a new episode is held for them: a CPU may be hours behind, but not for ever
+# An episode held out of the feeds for its captions, with `p` its podcast and `:now` the time.
+HELD_BACK = "(p.hold_for_captions = 1 AND COALESCE(e.captions_hold_until, 0) > :now)"
+
+
 class CaptionError(Exception):
     pass
 
@@ -118,12 +128,48 @@ def queue(db: sqlite3.Connection, settings: Settings, episode_ids: list[int], us
         ep = db.execute("SELECT * FROM episodes WHERE id = ?", (ep_id,)).fetchone()
         if ep is None or not wanted(ep, settings, force, check=_checking(db, settings, ep)):
             continue
-        if db.execute(f"SELECT 1 FROM jobs WHERE kind = ? AND state IN ({sql(ACTIVE)}) "
-                      "AND json_extract(payload, '$.episode') = ?", (KIND, ep_id)).fetchone():
+        if _active(db, ep_id):
             continue
         enqueue_task(db, KIND, user_id, json.dumps({"episode": ep_id, **({"force": True} if force else {})}))
         queued.append(ep_id)
     return queued
+
+
+def _active(db: sqlite3.Connection, episode_id: int) -> bool:
+    """Whether a captions job for the episode is queued or running."""
+    return db.execute(f"SELECT 1 FROM jobs WHERE kind = ? AND state IN ({sql(ACTIVE)}) "
+                      "AND json_extract(payload, '$.episode') = ?", (KIND, episode_id)).fetchone() is not None
+
+
+# ---- holding new episodes for them ------------------------------------------------
+
+def save_hold(db: sqlite3.Connection, podcast_id: int, on: bool) -> None:
+    """Whether the show's new episodes wait for their captions. Turned off, the ones waiting are let in."""
+    with transaction(db):
+        db.execute("UPDATE podcasts SET hold_for_captions = ? WHERE id = ?", (on, podcast_id))
+        if not on:
+            db.execute("UPDATE episodes SET captions_hold_until = NULL WHERE podcast_id = ?", (podcast_id,))
+
+
+def coming(db: sqlite3.Connection, settings: Settings, ep: sqlite3.Row) -> bool:
+    """Whether the episode's captions are still to be made."""
+    return _active(db, ep["id"]) or wanted(ep, settings, check=_checking(db, settings, ep))
+
+
+def held_until(ep: sqlite3.Row, pod: sqlite3.Row, now: float | None = None) -> float | None:
+    """Until when, at the latest, the episode is held out of the feeds for them; None when it isn't (as HELD_BACK)."""
+    until = ep["captions_hold_until"] if pod["hold_for_captions"] else None
+    return until if until and until > (now or time.time()) else None
+
+
+def let_in(db: sqlite3.Connection) -> None:
+    """End the holds with no captions job behind them any more, however it went: done, failed, or cancelled. One
+    being cut, or about to be, is left to that (processing.py)."""
+    with transaction(db):
+        db.execute(f"""UPDATE episodes SET captions_hold_until = NULL
+                       WHERE captions_hold_until IS NOT NULL AND state NOT IN ({sql(ACTIVE)}) AND held_by IS NULL
+                         AND id NOT IN (SELECT json_extract(payload, '$.episode') FROM jobs
+                                        WHERE kind = ? AND state IN ({sql(ACTIVE)}))""", (KIND,))
 
 
 # ---- splitting what was heard into captions -------------------------------------

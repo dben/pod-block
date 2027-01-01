@@ -64,6 +64,8 @@ def run_job(settings: Settings, db, job) -> str:
     except Exception:  # timings are for looking at; never worth failing a job over
         log.exception("couldn't save job %d's timings", job["id"])
     jobs.finish(db, job["id"], state, error)
+    if job["kind"] == captions.KIND:
+        captions.let_in(db)  # an episode held for these waits no longer, however they went
     return state
 
 
@@ -127,6 +129,7 @@ class Background:
                 try:
                     following.refresh_due(db)
                     ad_job.due(db, self.settings)
+                    captions.let_in(db)
                     retention.expire_due(db)
                     retention.prune_store(db)
                     timings.prune(db)

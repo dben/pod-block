@@ -285,6 +285,11 @@ MIGRATIONS = [
     ALTER TABLE episodes ADD COLUMN ads_hold_until REAL;  -- out of the private feeds until it is read, or this
     CREATE INDEX episodes_to_read ON episodes(ads_next_at) WHERE ads_check = 'waiting';
     """,
+    # 23: new episodes wait for their captions, out of the private feeds (captions.py), for the shows that have it on
+    """
+    ALTER TABLE podcasts ADD COLUMN hold_for_captions INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE episodes ADD COLUMN captions_hold_until REAL;  -- out of the private feeds until they're done, or this
+    """,
 ]
 
 

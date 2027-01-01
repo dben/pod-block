@@ -38,11 +38,13 @@ log = logging.getLogger(__name__)
 COMPARE_WITH = 4  # fingerprinted episodes a show should have before its repeats are looked for
 FILL_GAPS = 4.0  # default seconds of new audio between two repeats cut with them (podcasts.fill_gaps)
 
-# What becomes of an episode's hold (reading.HELD_BACK) as it is cut: kept while it waits to be read for ads, or has
-# finds newer than the ones this cut used (the first value), and started at the second when it has just been cut for
-# the first time.
+# What becomes of an episode's hold for ads (reading.HELD_BACK) as it is cut: kept while it waits to be read for
+# ads, or has finds newer than the ones this cut used (the first value), and started at the second when it has just
+# been cut for the first time.
 HOLD = ("CASE WHEN ads_check = 'waiting' OR ads_found IS NOT ? "
         "THEN COALESCE(ads_hold_until, CASE WHEN processed_at IS NULL THEN ? END) END")
+# And of its hold for captions (captions.HELD_BACK), while they are still to come (the first value), likewise.
+CAPTIONS_HOLD = ("CASE WHEN ? THEN COALESCE(captions_hold_until, CASE WHEN processed_at IS NULL THEN ? END) END")
 
 
 class ProcessError(Exception):
@@ -186,17 +188,17 @@ def _render(ctx: Context, settings: Settings, episode_id: int, report: dict) -> 
     spec = json.dumps([[round(a, 2), round(b, 2)] for a, b in keep])
     edits = ctx.db.execute("SELECT start, end FROM edits WHERE episode_id = ?", (episode_id,)).fetchall()
     as_breaks = [{**m, "type": "break"} for m in unsaid + read]  # chapters call them ad breaks
-    hold_until = time.time() + reading.HOLD_SEC
     marks = chapters.build(json.loads(spec), chapters.cuts(report, edits, said + as_breaks),
                            json.loads(ep["source_chapters"]))
     if (spec == ep["cut_spec"] and json.dumps(marks) == ep["cut_chapters"] and ep["cut_path"]
             and Path(ep["cut_path"]).exists()):
         with transaction(ctx.db):  # nothing to cut differently
+            holds = _holds(ctx.db, settings, ep)
             ctx.db.execute("UPDATE episodes SET state = 'ready', state_note = NULL, phrase_cuts = ?, missing_cuts = ?, "
-                           f"ads_cut = ?, ads_hold_until = {HOLD}, processed_at = ?, "
-                           "ready_at = COALESCE(ready_at, ?) WHERE id = ?",
-                           (json.dumps(said), json.dumps(unsaid), json.dumps(read), ep["ads_found"], hold_until,
-                            time.time(), time.time(), episode_id))
+                           f"ads_cut = ?, ads_hold_until = {HOLD}, captions_hold_until = {CAPTIONS_HOLD}, "
+                           "processed_at = ?, ready_at = COALESCE(ready_at, ?) WHERE id = ?",
+                           (json.dumps(said), json.dumps(unsaid), json.dumps(read), *holds, time.time(),
+                            time.time(), episode_id))
         return
     ctx.step("Cutting", episode_id)
     try:
@@ -208,15 +210,23 @@ def _render(ctx: Context, settings: Settings, episode_id: int, report: dict) -> 
     if ep["cut_path"] and Path(ep["cut_path"]) != out.path:
         Path(ep["cut_path"]).unlink(missing_ok=True)
     with transaction(ctx.db):
+        holds = _holds(ctx.db, settings, ep)
         ctx.db.execute(
             f"""UPDATE episodes SET state = 'ready', state_note = NULL, cut_path = ?, cut_type = ?, cut_duration = ?,
                       cut_bytes = ?, cut_spec = ?, cut_chapters = ?, phrase_cuts = ?, missing_cuts = ?,
-                      ads_cut = ?, ads_hold_until = {HOLD},
+                      ads_cut = ?, ads_hold_until = {HOLD}, captions_hold_until = {CAPTIONS_HOLD},
                       processed_at = ?, ready_at = COALESCE(ready_at, ?), expired_at = NULL, ever_downloaded = 1
                WHERE id = ?""",
             (str(out.path), out.mime, out.duration, out.size, spec, json.dumps(marks), json.dumps(said),
-             json.dumps(unsaid), json.dumps(read), ep["ads_found"], hold_until, time.time(), time.time(),
-             episode_id))
+             json.dumps(unsaid), json.dumps(read), *holds, time.time(), time.time(), episode_id))
+
+
+def _holds(db: sqlite3.Connection, settings: Settings, ep: sqlite3.Row) -> tuple:
+    """The values HOLD and CAPTIONS_HOLD take, for an episode cut with the ads found in `ep`. Its captions are looked
+    at afresh: they may have been finished while it was cut."""
+    now = _episode(db, ep["id"])
+    return (ep["ads_found"], time.time() + reading.HOLD_SEC,
+            captions.coming(db, settings, now), time.time() + captions.HOLD_SEC)
 
 
 def ensure_peaks(db: sqlite3.Connection, settings: Settings, episode_id: int, timer: Timer | None = None

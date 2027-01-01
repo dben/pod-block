@@ -54,6 +54,9 @@
           </form>
           {% if captions %}<button class="btn btn-ghost btn-sm" type="button" data-captions-toggle aria-pressed="true" hidden>Captions</button>{% endif %}
         </div>
+        {% if held_for_captions(e, podcast) %}
+        <p class="hint">It's out of the feeds until its captions are done, and back {{ held_for_captions(e, podcast)|until }} whatever happens.</p>
+        {% endif %}
         {% if ads %}
         {% set trying = ads.check == 'waiting' and not ads.note %}
         <div class="keep-row">

@@ -1,5 +1,5 @@
-"""Ads found by reading, from a download to the cut: with real audio, and stand-ins for the transcriber and the
-language model."""
+"""Ads found by reading, from a download to the cut, and new episodes held back for that or for their captions: with
+real audio, and stand-ins for the transcriber and the language model."""
 
 import json
 import shutil
@@ -83,6 +83,7 @@ class Env:
         monkeypatch.setattr(chapters, "get", self.get)
         monkeypatch.setattr(captions, "ask", self.transcribe)
         monkeypatch.setattr(llm, "configured", lambda settings: self.model)
+        self.hearing = None  # called while it is transcribed
         self.extras, self.transcribed, self.says = {}, 0, "word"
         self.settings = Settings(data_dir=tmp_path / "data", media_dir=tmp_path / "media", api_key="k",
                                  background=False, whisper_url="http://whisper.test", llm="endpoint",
@@ -106,6 +107,8 @@ class Env:
 
     def transcribe(self, *args, **how):
         self.transcribed += 1
+        if self.hearing:
+            self.hearing()
         return heard(self.says)
 
     def turn_on(self, leave_promos=False, hold=False):
@@ -612,6 +615,101 @@ def test_a_hold_ends_by_itself_whatever_goes_wrong(env, monkeypatch):
     env.set(ads_hold_until=until)
     reading.save_settings(env.db, env.pod, True, False, False)  # so does turning the hold off
     assert env.feeds() == [["ep-1"]] * 4
+
+
+# ---- holding them for their captions ----------------------------------------------------------------
+
+def test_a_new_episode_is_held_until_its_captions_are_done(env):
+    seen = []
+    env.hearing = lambda: seen.append((env.feeds(), "Held for captions" in env.page()))
+    env.process()
+    assert seen == [([["ep-1"]] * 4, False)]  # off by default
+
+    captions.save_hold(env.db, env.pod, True)
+    env.process(env.other)
+    assert not any("ep-2" in feed for feed in seen[1][0])
+    assert env.feeds() == [["ep-2", "ep-1"]] * 4 and env.ep(env.other)["captions_hold_until"] is None
+
+    jobs.enqueue(env.db, "process", [env.id], None, skip_ready=False)  # one that was out stays out
+    captions.queue(env.db, env.settings, [env.id], None, force=True)
+    env.run()
+    assert "ep-1" in seen[2][0][0] and env.ep()["captions_hold_until"] is None
+
+
+def test_one_held_for_captions_says_so_on_its_page(env):
+    captions.save_hold(env.db, env.pod, True)
+    seen = []
+    env.hearing = lambda: seen.append(env.page())
+    env.process()
+    assert "Held for captions" in seen[0] and "out of the feeds until its captions are done" in seen[0]
+    assert "Held for captions" not in env.page()
+
+
+def test_captions_that_fail_or_are_cancelled_let_it_in(env):
+    captions.save_hold(env.db, env.pod, True)
+
+    def fail():
+        raise captions.CaptionError("the transcriber failed")
+
+    env.hearing = fail
+    env.process()
+    assert env.jobs("captions")[0]["state"] == "failed" and env.feeds() == [["ep-1"]] * 4
+
+    jobs.enqueue(env.db, "process", [env.other], None)
+    worker.run_job(env.settings, env.db, jobs.claim(env.db, **worker.LANES["jobs"]))
+    captions.let_in(env.db)
+    assert not any("ep-2" in feed for feed in env.feeds())  # they're still to come
+    jobs.cancel(env.db, env.jobs("captions")[-1]["id"])
+    captions.let_in(env.db)  # as the worker does every minute
+    assert "ep-2" in env.feeds()[0]
+
+
+def test_a_hold_for_captions_lasts_through_the_recut_they_bring(env):
+    captions.save_hold(env.db, env.pod, True)
+    env.db.execute("UPDATE podcasts SET intro_phrases = ?", (json.dumps(["word0d"]),))
+    env.db.commit()
+    jobs.enqueue(env.db, "process", [env.id], None)
+    for lane in ("jobs", "captions"):
+        worker.run_job(env.settings, env.db, jobs.claim(env.db, **worker.LANES[lane]))
+    assert env.ep()["state"] == "queued" and env.feeds() == [[]] * 4  # captioned, and to be cut again
+    env.run()
+    assert env.cut() == [(0, 5)] and env.feeds() == [["ep-1"]] * 4
+
+
+def test_a_hold_for_captions_ends_by_itself_and_with_the_setting(env):
+    captions.save_hold(env.db, env.pod, True)
+    jobs.enqueue(env.db, "process", [env.id], None)
+    worker.run_job(env.settings, env.db, jobs.claim(env.db, **worker.LANES["jobs"]))
+    assert env.ep()["captions_hold_until"] == pytest.approx(time.time() + captions.HOLD_SEC, abs=60)
+    env.set(captions_hold_until=time.time() - 1)
+    assert env.feeds() == [["ep-1"]] * 4
+    env.set(captions_hold_until=time.time() + 1000)
+    form = {"retention_days": 7, "refresh_minutes": 60}
+    env.client.post(f"/podcasts/{env.pod}/settings", data=form)
+    assert env.feeds() == [[]] * 4  # a form without the setting leaves it be
+    env.client.post(f"/podcasts/{env.pod}/settings", data={**form, "captions_shown": "true"})
+    assert env.feeds() == [["ep-1"]] * 4
+    env.client.post(f"/podcasts/{env.pod}/settings",
+                    data={**form, "captions_shown": "true", "hold_for_captions": "true"})
+    assert 'name="hold_for_captions" value="true" checked' in env.client.get(
+        f"/podcasts/{env.pod}?tab=settings").text
+
+
+def test_nothing_waits_for_captions_that_wont_be_made(env):
+    captions.save_hold(env.db, env.pod, True)
+    env.settings.whisper_url = None
+    env.process()
+    assert env.feeds() == [["ep-1"]] * 4
+    assert "hold_for_captions" in env.client.get(f"/podcasts/{env.pod}?tab=settings").text  # on, so it can be undone
+
+
+def test_with_both_holds_it_waits_for_both(env):
+    captions.save_hold(env.db, env.pod, True)
+    env.turn_on(hold=True)
+    seen = []
+    env.model.meanwhile = lambda: seen.append((env.feeds(), "Held for ads" in env.page()))
+    env.process()
+    assert seen == [([[]] * 4, True)] and env.feeds() == [["ep-1"]] * 4 and env.cut() == [(21, 35)]
 
 
 # ---- the settings it runs on ----------------------------------------------------------------------

@@ -32,7 +32,7 @@ SHIPPED = ["9e41bd10322d1b18", "25b49003da210e9e", "a3b543510a6e79fe", "52c4ef83
            "894c592d023cff02", "2279df03ba58202e", "6746b5025296d568", "03af274d2e0e3f79", "a4894b75bb3c8de0",
            "5dc3b8c724b904c2", "6b5eaf907368114f", "6377acf3b9d7c06e",
            "6211df782ca7fb5b", "5bf94f55daa60428", "6c46a5357d175c96", "27c672cb6f9edbdb",
-           "d0e90b6f0715dee6"]
+           "d0e90b6f0715dee6", "53b1f12168afb738"]
 
 
 def tables(db: sqlite3.Connection) -> set[str]:

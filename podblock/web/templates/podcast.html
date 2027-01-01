@@ -194,6 +194,14 @@
     </label>
     <small class="hint">Transcribes each download to compare. For shows with inserted ads.</small>
     {% endif %}
+    {% if can_caption or podcast.hold_for_captions %}
+    <input type="hidden" name="captions_shown" value="true">
+    <label class="tl-check settings-check">
+      <input type="checkbox" name="hold_for_captions" value="true" {% if podcast.hold_for_captions %}checked{% endif %}>
+      Keep new episodes out of the feeds until their captions are done
+    </label>
+    <small class="hint">For {{ captions_hours }} hours at most. If the captions fail, the episode goes in without them.</small>
+    {% endif %}
     {% if can_read or podcast.read_ads %}
     <input type="hidden" name="ads_shown" value="true">
     <label class="tl-check settings-check">

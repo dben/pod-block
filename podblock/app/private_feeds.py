@@ -41,8 +41,9 @@ to be downloaded and cut again, and waits up to ON_DEMAND_WAIT for that before
 serving it; if it isn't ready by then the app gets a 503 with Retry-After,
 and the next try waits again.
 
-A podcast that holds new episodes until they are read for ads leaves them out
-of these feeds until then (reading.py).
+A podcast that holds new episodes until they are read for ads, or until they
+have captions, leaves them out of these feeds until then (reading.py,
+captions.py).
 """
 
 from __future__ import annotations
@@ -57,13 +58,14 @@ from email.utils import format_datetime
 from pathlib import Path
 
 from ..feed import ITUNES, PODCAST, PSC
-from . import chapters, jobs, media
+from . import captions, chapters, jobs, media, reading
 from .db import new_token, transaction
 from .filters import HIDDEN
 from .library import USER_JOIN
-from .reading import HELD_BACK
 from .states import ACTIVE, sql
 from .text import web_url
+
+HELD_BACK = f"({reading.HELD_BACK} OR {captions.HELD_BACK})"  # new ones, until their ads or captions are done
 
 log = logging.getLogger(__name__)
 
@@ -163,7 +165,7 @@ def published(db: sqlite3.Connection, podcast_id: int, user_id: int | None = Non
               by_download: bool = False) -> list[sqlite3.Row]:
     """A podcast's episodes that can be in a private feed: ready, with their cut file on disk, and those it
     offers on demand; newest released (or downloaded) first. With a user, the ones in their feed: not archived
-    by them, nor hidden by a filter. One held until it is read for ads is in none."""
+    by them, nor hidden by a filter. One held for its ads or its captions is in none."""
     mine = f"AND COALESCE(ue.archived, 0) = 0 AND NOT {HIDDEN}" if user_id is not None else ""
     rows = db.execute(
         f"""SELECT e.* FROM episodes e JOIN podcasts p ON p.id = e.podcast_id {USER_JOIN}

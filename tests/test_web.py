@@ -247,6 +247,8 @@ def test_the_shared_feed_becomes_the_admins_on_upgrade(tmp_path):
                         ALTER TABLE podcasts DROP COLUMN leave_promos;
                         ALTER TABLE podcasts DROP COLUMN hold_for_ads;
                         DROP INDEX episodes_to_read;
+                        ALTER TABLE podcasts DROP COLUMN hold_for_captions;
+                        ALTER TABLE episodes DROP COLUMN captions_hold_until;
                         ALTER TABLE episodes DROP COLUMN ads_found;
                         ALTER TABLE episodes DROP COLUMN ads_cut;
                         ALTER TABLE episodes DROP COLUMN ads_kept;
