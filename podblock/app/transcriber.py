@@ -11,11 +11,17 @@ split where it is quietest for a word not to be cut in two, as FLAC: small, and
 exact to the sample, where MP3 can add a few hundredths of a second. What comes
 back differs: words with or without their spaces and punctuation, in one list
 or under each segment. `_heard` makes them the same.
+
+Each piece's answer is kept on disk until the episode's captions are saved
+(`Kept`), so a job cut short by a restart, or tried again after it failed, asks
+only for the pieces it doesn't have.
 """
 
 from __future__ import annotations
 
 import base64
+import hashlib
+import json
 import logging
 import re
 import subprocess
@@ -39,6 +45,8 @@ RATE = 16000  # samples a second, as whisper takes them
 PIECE_SEC = 300  # the longest piece: OpenRouter gives a model 60 seconds to answer, and another app may be waiting
 SEAM_SEC = 30  # a piece ends at the quietest moment in its last this many seconds
 QUIET_SEC = 0.4  # how long a moment that is
+PIECES = "caption-pieces"  # the folder, in the data folder, of answers kept until their episode is done
+KEEP_SEC = 7 * 86400.0  # how long they are kept for a job that never finishes
 TIMEOUT = (10, 1800)  # connect; and the longest wait for a piece, on a slow CPU another app keeps busy
 TRIES = 4
 WAITS = (5.0, 20.0, 60.0)  # seconds before each try after the first
@@ -89,6 +97,53 @@ def pause(ctx, seconds: float) -> None:
         ctx.progress(None)
 
 
+class Kept:
+    """Answers about an episode's pieces, kept in a folder, one file each, until `forget`. Each is named by what
+    was asked, the audio itself included, so another download, model or language never gets it."""
+
+    def __init__(self, data_dir: Path):
+        self.folder = data_dir / PIECES
+        self._used: set[Path] = set()
+
+    def path(self, samples: np.ndarray, *question: str | None) -> Path:
+        asked = hashlib.sha256(json.dumps(question).encode())
+        asked.update(samples.tobytes())
+        path = self.folder / f"{asked.hexdigest()[:32]}.json"
+        self._used.add(path)
+        return path
+
+    def read(self, path: Path) -> dict | None:
+        try:
+            answer = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):  # none, or the power went as it was written
+            return None
+        return answer if isinstance(answer, dict) else None
+
+    def save(self, path: Path, answer: dict) -> None:
+        try:
+            self.folder.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_name(path.name + ".part")
+            tmp.write_text(json.dumps(answer), encoding="utf-8")
+            tmp.replace(path)
+        except OSError as e:  # the episode can still be done in one go
+            log.warning("couldn't keep a transcribed piece: %s", e)
+
+    def forget(self) -> None:
+        """The episode is done: delete its pieces' answers."""
+        for path in self._used:
+            path.unlink(missing_ok=True)
+
+
+def prune(data_dir: Path, now: float | None = None) -> None:
+    """Delete the answers of jobs that failed or were cancelled, and weren't tried again in KEEP_SEC."""
+    for path in (data_dir / PIECES).glob("*"):
+        try:
+            if path.stat().st_mtime + KEEP_SEC <= (now or time.time()):
+                path.unlink()
+        except FileNotFoundError:  # a job finished with it meanwhile
+            pass
+
+
 class Endpoint:
     """An OpenAI-compatible server's /audio/transcriptions."""
 
@@ -99,28 +154,34 @@ class Endpoint:
         self.openrouter = host == "openrouter.ai"
         self.name = "OpenRouter" if self.openrouter else f"the transcriber at {self.url}"
 
-    def transcribe(self, ctx, audio: Path, language: str | None = None, length: float | None = None,
+    def transcribe(self, ctx, audio: Path, kept: Kept, language: str | None = None, length: float | None = None,
                    timer: Timer | None = None) -> dict:
         """What is heard in the audio: {language, duration, segments}, each segment with its start, end, text and
-        words, as [start, end, word]. `length` is how long the audio is, if known, to say how far through it is."""
+        words, as [start, end, word]. `length` is how long the audio is, if known, to say how far through it is.
+        Pieces `kept` has an answer for aren't asked for again."""
         found: dict = {"language": None, "duration": 0.0, "segments": []}
         language = language if language and len(language) == 2 else None  # all these servers take
-        took = 0.0
+        took = asked = 0.0  # seconds, and seconds of audio
         ctx.step("Transcribing")
         with tempfile.TemporaryDirectory(prefix="podblock-captions-") as tmp:
             piece = Path(tmp) / "piece.flac"
             for start, samples in _pieces(audio):
-                _flac(samples, piece)
-                since = time.monotonic()
-                answer = self._ask(ctx, piece, language, start / length if length else None)
-                took += time.monotonic() - since
                 seconds = len(samples) / RATE
+                path = kept.path(samples, self.url, self.model, language)
+                answer = kept.read(path)
+                if new := answer is None:
+                    _flac(samples, piece)
+                    since = time.monotonic()
+                    answer = self._ask(ctx, piece, language, start / length if length else None)
+                    took, asked = took + time.monotonic() - since, asked + seconds
                 found["segments"] += _heard(answer, start, seconds)
+                if new:  # once it is known to make sense
+                    kept.save(path, answer)
                 found["language"] = found["language"] or language or _language(answer.get("language"))
                 found["duration"] = start + seconds
                 ctx.progress(min(1.0, found["duration"] / length) if length else None)
-        if timer is not None:
-            timer.add("captions.transcribe", took, audio=found["duration"])
+        if timer is not None and asked:
+            timer.add("captions.transcribe", took, audio=asked)
         return found
 
     def _ask(self, ctx, piece: Path, language: str | None, done: float | None) -> dict:

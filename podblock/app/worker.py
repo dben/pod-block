@@ -27,7 +27,7 @@ import sys
 import threading
 import time
 
-from . import ad_job, captions, following, jobs, locks, processing, reading, retention, timings
+from . import ad_job, captions, following, jobs, locks, processing, reading, retention, timings, transcriber
 from .config import Settings
 from .db import connect, prepare
 from .states import CANCELLED, DONE, FAILED
@@ -133,6 +133,7 @@ class Background:
                     retention.expire_due(db)
                     retention.prune_store(db)
                     timings.prune(db)
+                    transcriber.prune(self.settings.data_dir)
                 finally:
                     db.close()
             except Exception:  # keep going; the next tick may well work

@@ -240,8 +240,9 @@ def run(ctx: Context, settings: Settings) -> None:
         return  # it has one already: from its feed, or an earlier captions job
     if not ep["original_path"] or not Path(ep["original_path"]).exists():
         raise CaptionError("its download is gone; download it again for captions")
-    heard = whisper.transcribe(ctx, Path(ep["original_path"]), _language(ctx.db, ep["podcast_id"]), ep["duration"],
-                               ctx.timer)
+    kept = transcriber.Kept(settings.data_dir)
+    heard = whisper.transcribe(ctx, Path(ep["original_path"]), kept, _language(ctx.db, ep["podcast_id"]),
+                               ep["duration"], ctx.timer)
     stem = settings.media.transcripts(ep)
     path = stem.with_name(stem.name + ".captions.vtt")
     _write(path, webvtt(cues(heard["segments"])))
@@ -259,9 +260,11 @@ def run(ctx: Context, settings: Settings) -> None:
         if (now is None or now["original_path"] != ep["original_path"]
                 or json.loads(now["transcripts"] or "[]") != before):  # cleaned up meanwhile, or the feed's were read
             _forget([saved], keep=json.loads(now["transcripts"] or "[]") if now else [])
+            kept.forget()
             return
         ctx.db.execute("UPDATE episodes SET transcripts = ? WHERE id = ?",
                        (json.dumps([saved, *reference]), episode_id))
+    kept.forget()
     _forget(before, keep=[saved, *reference])  # what these replace
     log.info("captions for episode %d: %d segments, %s%s", episode_id, len(heard["segments"]),
              heard["language"] or "language unknown",

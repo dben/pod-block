@@ -56,7 +56,7 @@ class FakeWhisper:
         self.calls = []
         self.fail = False
 
-    def transcribe(self, endpoint, ctx, audio, language=None, length=None, timer=None):
+    def transcribe(self, endpoint, ctx, audio, kept, language=None, length=None, timer=None):
         self.calls.append({"bytes": audio.read_bytes(), "language": language, "model": endpoint.model})
         if self.fail:
             raise captions.CaptionError("out of memory")

@@ -284,6 +284,9 @@ With a transcriber, an episode left with no timed transcript gets a
 
 - The job sends the download in pieces of up to 5 minutes, split where it is
   quietest (`podblock/app/transcriber.py`), and asks a busy transcriber again.
+- Each piece's answer is kept under `caption-pieces` in the data folder until
+  the episode's captions are saved. A job cut short by a restart carries on
+  from the piece it was on, and so does Retry after a failure, for a week.
 - What comes back is saved as WebVTT, `rel="captions"`, among the episode's
   transcripts, so it is shifted and served like a feed's own.
 - It names its episode in its payload rather than holding it, so the
