@@ -1097,7 +1097,10 @@ def test_filtering_an_episode_forgets_what_it_taught(rewind):
     assert episode(env, "ep-5")["cut_duration"] == pytest.approx(2 * FILLER, abs=3)  # still loses the jingle
     assert env.db.execute("SELECT COUNT(*) FROM compared_pairs WHERE a_id = ? OR b_id = ?",
                           (env.ids["ep-5"], env.ids["ep-5"])).fetchone()[0] == 0
-    for n in (1, 3, 4):
+    # Forgetting a comparison updates existing downloads without fetching a replacement.
+    assert episode(env, "ep-1")["state"] is None
+    assert len(env.cdn.fetched) == 4
+    for n in (3, 4):
         assert episode(env, f"ep-{n}")["cut_duration"] == pytest.approx(2 * FILLER, abs=3)
 
 
