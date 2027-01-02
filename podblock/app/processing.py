@@ -278,17 +278,10 @@ def update(ctx: Context, settings: Settings) -> None:
         raise
 
 
-def _plays(db: sqlite3.Connection) -> set[tuple]:
-    """Compare actual matches, including changes from splitting, pruning or retagging."""
-    return {tuple(r) for r in db.execute(
-        "SELECT o.episode_id, o.segment_id, o.start, o.end, s.type FROM occurrences o "
-        "JOIN segments s ON s.id = o.segment_id")}
-
-
-def _updates(ctx: Context, podcast_id: int, group: list[int], before: set[tuple], known: set[int]) -> None:
+def _updates(ctx: Context, podcast_id: int, group: list[int], changed: set[int], new: set[int]) -> None:
+    """Schedule reports for changed matches, then look for plays outside the comparison set."""
     db = ctx.db
-    changed = {r[0] for r in before ^ _plays(db)} - set(group)
-    new = {r[0] for r in db.execute("SELECT id FROM segments")} - known
+    changed = changed - set(group)
     if not changed and not new:
         return
     with transaction(db):
@@ -354,10 +347,9 @@ def run(ctx: Context, settings: Settings) -> None:
             blocks = ctx.db.execute("SELECT COUNT(*) FROM segments").fetchone()[0]
             if learn:
                 skip = {r["id"] for r in ctx.db.execute("SELECT id FROM episodes WHERE skip_processing = 1")}
-                before = _plays(ctx.db)
-                known = set(store.types())
-                added = find_common_blocks(store, group, params, skip=skip, timer=ctx.timer)
-                _updates(ctx, ep["podcast_id"], group, before, known)
+                with store.track_matches() as (changed, new):
+                    added = find_common_blocks(store, group, params, skip=skip, timer=ctx.timer)
+                _updates(ctx, ep["podcast_id"], group, changed, new)
             else:
                 with ctx.timer("repeats.rescan", count=1):
                     rescan(store, episode_id, params, heard=True)

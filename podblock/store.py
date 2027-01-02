@@ -169,6 +169,28 @@ def transaction(db: Connection) -> Iterator[None]:
 
 
 class Store:
+    _changed: set[int] | None = None
+
+    @contextmanager
+    def track_matches(self) -> Iterator[tuple[set[int], set[int]]]:
+        """Collect affected episode IDs and new block IDs without copying the occurrence table."""
+        changed: set[int] = set()
+        new: set[int] = set()
+        before = self.types()
+        self._changed = changed
+        try:
+            yield changed, new
+            after = self.types()
+            new.update(after.keys() - before.keys())
+            # Retagging resets and then reapplies automatic types. Only the final type counts.
+            retagged = [k for k, v in after.items() if k in before and before[k] != v]
+            if retagged:
+                changed.update(r[0] for r in self.db.execute(
+                    "SELECT DISTINCT episode_id FROM occurrences WHERE segment_id IN "
+                    "(SELECT value FROM json_each(?))", (json.dumps(retagged),)))
+        finally:
+            self._changed = None
+
     def __init__(self, path: Path, config: FingerprintConfig | None = None):
         """Open or create a store.
 
@@ -376,6 +398,9 @@ class Store:
     def delete_segment(self, segment_id: int) -> None:
         self._index = None
         with transaction(self.db):
+            if self._changed is not None:
+                self._changed.update(r[0] for r in self.db.execute(
+                    "SELECT episode_id FROM occurrences WHERE segment_id = ?", (segment_id,)))
             self.db.execute("DELETE FROM segments WHERE id = ?", (segment_id,))
 
     def set_label(self, segment_id: int, label: str | None) -> None:
@@ -495,6 +520,8 @@ class Store:
 
     def add_occurrences(self, rows: list[tuple[int, SegmentMatch]]) -> None:
         """Add (episode id, match) pairs."""
+        if self._changed is not None:
+            self._changed.update(ep for ep, _ in rows)
         with transaction(self.db):
             self.db.executemany(
                 "INSERT INTO occurrences (segment_id, episode_id, start, end, segment_start, hits) "
@@ -504,6 +531,10 @@ class Store:
 
     def replace_occurrences(self, episode_id: int, matches: list[SegmentMatch]) -> None:
         with transaction(self.db):
+            if self._changed is not None:
+                old = {(m.segment_id, m.start, m.end) for m in self.occurrences_for_episode(episode_id)}
+                if old != {(m.segment_id, m.start, m.end) for m in matches}:
+                    self._changed.add(episode_id)
             self.db.execute("DELETE FROM occurrences WHERE episode_id = ?", (episode_id,))
             self.db.executemany(
                 "INSERT INTO occurrences (segment_id, episode_id, start, end, segment_start, hits) "
