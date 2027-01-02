@@ -88,7 +88,16 @@ def _parse(xml: bytes, url: str) -> Feed:
         raise RefreshError(str(e)) from None
 
 
-def add_podcast(db: sqlite3.Connection, url: str) -> Refreshed:
+@dataclass(frozen=True)
+class Defaults:
+    """Applied only on insertion. Existing shows may be shared by many listeners."""
+    automatic: bool
+    captions: bool
+    ads: bool
+    initial: int
+
+
+def add_podcast(db: sqlite3.Connection, url: str, defaults: Defaults | None = None) -> Refreshed:
     """Follow a feed, or follow it again if it was removed, and fetch it."""
     url = url.strip()
     if not re.match(r"https?://[^\s/]+", url, re.I):
@@ -104,6 +113,14 @@ def add_podcast(db: sqlite3.Connection, url: str) -> Refreshed:
         cur = db.execute("INSERT INTO podcasts (name, feed_url, added_at, public_token) VALUES (?, ?, ?, ?)",
                          (feed.title, url, time.time(), new_token()))
         result = _apply(db, cur.lastrowid, feed, fetched.etag, fetched.last_modified)
+        if defaults and defaults.automatic:
+            db.execute("UPDATE podcasts SET auto_download = 1, read_ads = ?, hold_for_ads = ?, "
+                       "hold_for_captions = ? WHERE id = ?",
+                       (defaults.ads, defaults.ads, defaults.captions and not defaults.ads, result.podcast_id))
+            ids = [row[0] for row in db.execute(
+                "SELECT id FROM episodes WHERE podcast_id = ? AND skip_processing = 0 AND audio_url IS NOT NULL "
+                "ORDER BY pub_ts DESC, id LIMIT ?", (result.podcast_id, defaults.initial))]
+            result.queued = len(jobs.enqueue(db, "process", ids, None, payload='{"initial": true}'))
     return result
 
 

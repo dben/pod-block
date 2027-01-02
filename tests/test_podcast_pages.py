@@ -250,6 +250,7 @@ def test_only_the_admin_removes_a_podcast(client, web):
     private = re.search(r'value="(http[^"]+/p/[^"]+/feed\.xml)"', show).group(1)
     assert bob.get(private).status_code == 200  # every user gets the private feed of any podcast
     assert bob.post(f"/podcasts/{pod}/remove").status_code == 403
+    assert bob.post("/new-show-defaults", data={"mode": "manual"}).status_code == 403
     assert "Remove podcast" in client.get(f"/podcasts/{pod}?tab=settings", headers=HTML).text
 
     client.post(f"/podcasts/{pod}/remove")
@@ -534,3 +535,48 @@ def test_episode_page_counts_every_section_the_timeline_cuts(client, web, tmp_pa
         db.close()
     text = client.get(f"/episodes/{one}").text
     assert "What gets cut" in text and '<span class="muted">7 sections</span>' in text
+
+
+def test_new_show_defaults_queue_recent_audio_once(client, web):
+    web.pages[URL] = rss(*(item(n) for n in (2, 1, 5, 4, 3)))
+    assert 'name="use_defaults"' in client.get("/").text
+    data = {"url": URL, "use_defaults": "true"}
+    client.post("/podcasts", data=data)
+    db = connect(client.db_path)
+    assert tuple(db.execute("SELECT auto_download, read_ads FROM podcasts").fetchone()) == (1, 0)
+    assert [r[0] for r in db.execute("SELECT e.guid FROM jobs j JOIN episodes e ON e.id = j.episode_id "
+                                    "ORDER BY j.id")] == ["ep-5", "ep-4", "ep-3", "ep-2"]
+    client.post("/new-show-defaults", data={"mode": "manual"})
+    client.post("/podcasts", data=data)
+    assert db.execute("SELECT auto_download FROM podcasts").fetchone()[0] == 1
+    assert db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 4
+    db.close()
+
+
+def test_remote_automation_needs_admin_opt_in_and_holds_for_ads(client, web):
+    settings = client.app.state.settings
+    settings.whisper_url = "http://example.test"
+    settings.llm = "endpoint"
+    settings.llm_url, settings.llm_model = "http://example.test/v1", "test"
+    web.pages[URL] = rss(item(1))
+    client.post("/podcasts", data={"url": URL, "use_defaults": "true"})
+    db = connect(client.db_path)
+    assert db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 0
+    assert client.post("/new-show-defaults", data={"mode": "ads"}).status_code == 303
+    other = "https://example.org/other.rss"
+    web.pages[other] = rss(item(2))
+    client.post("/podcasts", data={"url": other, "use_defaults": "true"})
+    assert [tuple(r) for r in db.execute("SELECT auto_download, read_ads, hold_for_ads FROM podcasts ORDER BY id")] == [
+        (0, 0, 0), (1, 1, 1)]
+    assert db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 1
+    db.close()
+
+
+def test_episode_row_shows_short_cuts_and_incomplete_checks(client, web):
+    pod = add(client, web, item(1))
+    db = connect(client.db_path)
+    db.execute("UPDATE episodes SET state = 'ready', duration = 70, cut_duration = 55, ads_check = 'failed'")
+    db.commit()
+    db.close()
+    page = client.get(f"/podcasts/{pod}").text
+    assert "0:15 removed" in page and "Ad check incomplete" in page
