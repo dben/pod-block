@@ -9,7 +9,19 @@ import segno
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 
-from ...app import captions, directory, filters, following, library, missing, phrases, private_feeds, storage
+from ...app import (
+    ad_job,
+    captions,
+    directory,
+    filters,
+    following,
+    library,
+    missing,
+    phrases,
+    private_feeds,
+    reading,
+    storage,
+)
 from ..deps import admin_user, current_user, feed_url, get_db, wake_worker
 from ..templating import flash, page, plural
 
@@ -194,7 +206,12 @@ def show_podcast(request: Request, podcast_id: int, view: str = "active", q: str
                        outro_phrases=params.get("outro", "\n".join(outro)),
                        transcript_check=missing.enabled(db, request.app.state.settings, podcast_id),
                        show_check=bool(request.app.state.settings.whisper_url)
-                       and (missing.has_feed_transcripts(db, podcast_id) or pod["transcript_check"]))
+                       and (missing.has_feed_transcripts(db, podcast_id) or pod["transcript_check"]),
+                       can_read=reading.available(request.app.state.settings),
+                       can_caption=bool(request.app.state.settings.whisper_url),
+                       can_sign_in=bool(user["is_admin"]) and request.app.state.settings.llm == "chatgpt",
+                       captions_hours=round(captions.HOLD_SEC / 3600),
+                       hold_hours=round(reading.HOLD_SEC / 3600), unread=reading.unread(db, podcast_id))
     return page(request, "podcast.html", title=pod["name"], nav="podcasts", user=user,
                 cut_sec=library.cut_seconds(db, podcast_id),
                 subscribed=library.subscribed(db, user["id"], podcast_id),
@@ -207,7 +224,10 @@ def show_podcast(request: Request, podcast_id: int, view: str = "active", q: str
 def podcast_settings(request: Request, podcast_id: int, retention_days: int = Form(...),
                      refresh_minutes: int = Form(...), fill_gaps: float = Form(4.0), auto_download: bool = Form(False),
                      max_break_minutes: float = Form(8.0), sort: str = Form("newest"), on_demand: bool = Form(False),
-                     transcript_check: bool = Form(False), check_shown: bool = Form(False), user=Depends(current_user),
+                     transcript_check: bool = Form(False), check_shown: bool = Form(False),
+                     read_ads: bool = Form(False), leave_promos: bool = Form(False), hold_for_ads: bool = Form(False),
+                     ads_shown: bool = Form(False), hold_for_captions: bool = Form(False),
+                     captions_shown: bool = Form(False), user=Depends(current_user),
                      db: sqlite3.Connection = Depends(get_db)) -> Response:
     _podcast_or_404(db, podcast_id)
     try:
@@ -220,6 +240,10 @@ def podcast_settings(request: Request, podcast_id: int, retention_days: int = Fo
         note = " Process episodes again to cut them with the new settings." if recut else ""
         if check_shown:
             note += _save_check(request, db, podcast_id, transcript_check, user["id"])
+        if captions_shown:
+            captions.save_hold(db, podcast_id, hold_for_captions)
+        if ads_shown:
+            note += _save_reading(request, db, podcast_id, read_ads, leave_promos, hold_for_ads, user["id"])
         flash(request, "Saved." + note)
     return RedirectResponse(f"/podcasts/{podcast_id}?tab=settings#tabs", status_code=303)
 
@@ -238,6 +262,31 @@ def _save_check(request: Request, db: sqlite3.Connection, podcast_id: int, on: b
         wake_worker(request)
         return f" Cutting {plural(len(queued), 'episode')} again." if queued else ""
     return ""
+
+
+def _save_reading(request: Request, db: sqlite3.Connection, podcast_id: int, on: bool, leave_promos: bool,
+                  hold: bool, user_id: int) -> str:
+    """Save how the show is read for ads, and queue the episodes read before that it cuts differently. Nothing is
+    sent to the model for it. Returns a note for the flash."""
+    reading.save_settings(db, podcast_id, on, leave_promos, hold)
+    queued = reading.requeue(db, podcast_id, user_id, note="Waiting to be cut again: the ad settings changed")
+    if not queued:
+        return ""
+    wake_worker(request)
+    return f" Cutting {plural(queued, 'episode')} again."
+
+
+@router.post("/podcasts/{podcast_id}/read-ads")
+def read_older(request: Request, podcast_id: int, user=Depends(current_user),
+               db: sqlite3.Connection = Depends(get_db)) -> Response:
+    """Read the show's downloaded episodes that never were, as they were here before it was turned on."""
+    _podcast_or_404(db, podcast_id)
+    ids = [ep["id"] for ep in reading.unread(db, podcast_id)]
+    started = ad_job.start(db, request.app.state.settings, ids, user["id"])
+    if started:
+        wake_worker(request)
+    flash(request, f"Reading {plural(len(started), 'episode')} for ads." if started else "There is none to read.")
+    return RedirectResponse(f"/podcasts/{podcast_id}?tab=settings#tabs", status_code=303)
 
 
 @router.post("/podcasts/{podcast_id}/phrases")

@@ -626,12 +626,14 @@ button.transcript-time:hover { color: var(--accent); text-decoration: underline;
 :root {
   --type-repeated: #ffb547;
   --type-manual: #ff6fb5;
+  --type-read: #e879f9;
   --wave: #3a9e95;
   --wave-faint: #2a5f5a;
 }
 .k-intro { --c: var(--type-intro); }
 .k-outro { --c: var(--type-outro); }
 .k-break, .k-missing { --c: var(--type-ad); }
+.k-read { --c: var(--type-read); }
 .k-repeated { --c: var(--type-repeated); }
 .k-show { --c: var(--type-show); }
 .k-ignored { --c: var(--type-ignored); }
@@ -851,6 +853,7 @@ select.input { appearance: auto; }
 
 .topbar-end a[aria-current="page"] { color: var(--text); background: var(--surface-2); }
 .form-card { display: grid; gap: 14px; max-width: 480px; padding: 20px; }
+.form-card + .form-card { margin-top: 20px; }
 .stack-form { display: grid; gap: 14px; }
 .stack-form .btn { justify-self: start; }
 .add-user { display: grid; gap: 12px; padding: 20px; margin-bottom: 20px; }

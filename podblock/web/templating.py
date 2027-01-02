@@ -12,7 +12,7 @@ from fastapi import Request
 from fastapi.responses import Response
 from fastapi.templating import Jinja2Templates
 
-from ..app import jobs, retention, states
+from ..app import captions, jobs, reading, retention, states
 from ..app.text import html_to_text, plural, web_url
 
 HERE = Path(__file__).parent
@@ -139,7 +139,7 @@ def filesize(n: int | None) -> str:
 
 
 templates.env.globals.update(static=static, flashes=take_flashes, active_jobs=active_jobs, expires=expires,
-                             states=states)
+                             held_until=reading.held_until, held_for_captions=captions.held_until, states=states)
 templates.env.filters.update(until=until, filesize=filesize, ago=ago, day=day, duration=duration, took=took,
                              clock=clock, web_url=web_url, plural=plural, text=html_to_text,
                              fromjson=lambda text: json.loads(text) if text else [])

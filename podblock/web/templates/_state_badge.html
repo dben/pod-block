@@ -1,4 +1,6 @@
 {% if e.state == 'ready' %}<span class="badge badge-ok">Ready{% if e.cut_duration %} · {{ e.cut_duration|duration }}{% endif %}</span>
+{% if held_for_captions(e, podcast) %}<span class="badge badge-busy" title="Not in the feeds until its captions are done, {{ held_for_captions(e, podcast)|until }} at the latest">Held for captions</span>
+{% elif held_until(e, podcast) %}<span class="badge badge-busy" title="Not in the feeds until it's been read for ads, {{ held_until(e, podcast)|until }} at the latest">Held for ads</span>{% endif %}
 {% elif e.state == 'running' %}<span class="badge badge-busy"><span class="spinner" aria-hidden="true"></span>{{ e.state_note or 'Working' }}</span>
 {% elif e.state == 'queued' %}<span class="badge badge-busy">{{ e.state_note or 'Queued' }}</span>
 {% elif e.state == 'failed' %}<span class="badge badge-error" title="{{ e.state_note or '' }}">Failed</span>

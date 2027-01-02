@@ -40,6 +40,10 @@ length and duration, and no chapters or transcripts. Fetching one queues it
 to be downloaded and cut again, and waits up to ON_DEMAND_WAIT for that before
 serving it; if it isn't ready by then the app gets a 503 with Retry-After,
 and the next try waits again.
+
+A podcast that holds new episodes until they are read for ads, or until they
+have captions, leaves them out of these feeds until then (reading.py,
+captions.py).
 """
 
 from __future__ import annotations
@@ -54,12 +58,14 @@ from email.utils import format_datetime
 from pathlib import Path
 
 from ..feed import ITUNES, PODCAST, PSC
-from . import chapters, jobs, media
+from . import captions, chapters, jobs, media, reading
 from .db import new_token, transaction
 from .filters import HIDDEN
 from .library import USER_JOIN
 from .states import ACTIVE, sql
 from .text import web_url
+
+HELD_BACK = f"({reading.HELD_BACK} OR {captions.HELD_BACK})"  # new ones, until their ads or captions are done
 
 log = logging.getLogger(__name__)
 
@@ -159,14 +165,14 @@ def published(db: sqlite3.Connection, podcast_id: int, user_id: int | None = Non
               by_download: bool = False) -> list[sqlite3.Row]:
     """A podcast's episodes that can be in a private feed: ready, with their cut file on disk, and those it
     offers on demand; newest released (or downloaded) first. With a user, the ones in their feed: not archived
-    by them, nor hidden by a filter."""
+    by them, nor hidden by a filter. One held for its ads or its captions is in none."""
     mine = f"AND COALESCE(ue.archived, 0) = 0 AND NOT {HIDDEN}" if user_id is not None else ""
     rows = db.execute(
         f"""SELECT e.* FROM episodes e JOIN podcasts p ON p.id = e.podcast_id {USER_JOIN}
             WHERE e.podcast_id = :podcast_id AND ((e.state = 'ready' AND e.cut_path IS NOT NULL) OR {ON_DEMAND})
-              {mine}
+              AND NOT {HELD_BACK} {mine}
             ORDER BY {_order(by_download)}""",
-        {"user_id": user_id, "podcast_id": podcast_id}).fetchall()
+        {"user_id": user_id, "podcast_id": podcast_id, "now": time.time()}).fetchall()
     return _on_hand(rows)
 
 
@@ -181,8 +187,8 @@ def omni_published(db: sqlite3.Connection, user_id: int, by_download: bool = Fal
             JOIN user_podcasts up ON up.podcast_id = p.id AND up.user_id = :user_id
             {USER_JOIN}
             WHERE ((e.state = 'ready' AND e.cut_path IS NOT NULL) OR {ON_DEMAND})
-              AND COALESCE(ue.archived, 0) = 0 AND NOT {HIDDEN}
-            ORDER BY {_order(by_download)}""", {"user_id": user_id}).fetchall()
+              AND COALESCE(ue.archived, 0) = 0 AND NOT {HIDDEN} AND NOT {HELD_BACK}
+            ORDER BY {_order(by_download)}""", {"user_id": user_id, "now": time.time()}).fetchall()
     return _on_hand(rows)
 
 

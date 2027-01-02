@@ -3,7 +3,8 @@
 `Background` is that work: one thread refreshes feeds when they are due and
 cleans up old downloads, `workers` threads take jobs from the queue, and
 `caption_workers` more take `captions` jobs, which mostly wait on the
-transcription service.
+transcription service. One more takes `ads` jobs, which wait on a language
+model; it asks about one episode at a time.
 
 It runs in a process of its own, `podblock worker` (`run_worker`), which the
 web app starts as its child and starts again if it dies (`JobProcess`). So a
@@ -26,7 +27,7 @@ import sys
 import threading
 import time
 
-from . import captions, following, jobs, locks, processing, retention, timings
+from . import ad_job, captions, following, jobs, locks, processing, reading, retention, timings
 from .config import Settings
 from .db import connect, prepare
 from .states import CANCELLED, DONE, FAILED
@@ -40,8 +41,9 @@ RESTART_MAX = 60  # seconds: the longest wait before starting a job process that
 PARENT_CHECK = 2  # seconds between checks that the web app that started a worker is still there
 
 RUNNERS = {"process": processing.run, "edit": processing.run_edit, "unlearn": processing.run_unlearn,
-           captions.KIND: captions.run}
-LANES = {"jobs": {"besides": (captions.KIND,)}, "captions": {"kinds": (captions.KIND,)}}  # which threads take what
+           captions.KIND: captions.run, reading.KIND: ad_job.run}
+LANES = {"jobs": {"besides": (captions.KIND, reading.KIND)}, "captions": {"kinds": (captions.KIND,)},
+         "ads": {"kinds": (reading.KIND,)}}  # which threads take what
 
 
 def run_job(settings: Settings, db, job) -> str:
@@ -52,7 +54,7 @@ def run_job(settings: Settings, db, job) -> str:
     except jobs.Cancelled:
         state, error = CANCELLED, None
     except Exception as e:
-        if not isinstance(e, processing.ProcessError):
+        if not isinstance(e, (processing.ProcessError, ad_job.NotRead)):
             log.exception("job %d (%s) failed", job["id"], job["kind"])
         state, error = FAILED, str(e)[:500] or type(e).__name__
     else:
@@ -62,6 +64,8 @@ def run_job(settings: Settings, db, job) -> str:
     except Exception:  # timings are for looking at; never worth failing a job over
         log.exception("couldn't save job %d's timings", job["id"])
     jobs.finish(db, job["id"], state, error)
+    if job["kind"] == captions.KIND:
+        captions.let_in(db)  # an episode held for these waits no longer, however they went
     return state
 
 
@@ -87,9 +91,10 @@ class Background:
         self._threads = [threading.Thread(target=self._refresh, name="podblock-refresh", daemon=True)]
         self._threads += [threading.Thread(target=self._work, args=("jobs",), name=f"podblock-worker-{n}",
                                            daemon=True) for n in range(max(0, workers))]
-        if workers > 0:  # captions wait on the transcriber, so they have threads of their own
+        if workers > 0:  # captions wait on the transcriber, and ads on a model, so they have threads of their own
             self._threads += [threading.Thread(target=self._work, args=("captions",), name=f"podblock-captions-{n}",
                                                daemon=True) for n in range(max(1, settings.caption_workers))]
+            self._threads.append(threading.Thread(target=self._work, args=("ads",), name="podblock-ads", daemon=True))
         self.held: int | None = None  # the worker lock, when it runs in the web app's own process
 
     def start(self) -> None:
@@ -123,6 +128,8 @@ class Background:
                 db = connect(self.settings.db_path)
                 try:
                     following.refresh_due(db)
+                    ad_job.due(db, self.settings)
+                    captions.let_in(db)
                     retention.expire_due(db)
                     retention.prune_store(db)
                     timings.prune(db)

@@ -112,6 +112,20 @@ The setting is off by default and set per podcast from the command line
 (see [`CLI.md`](CLI.md)). It reads a loudness curve stored with each
 fingerprint, so it needs no audio.
 
+## Ads with no repeat to find
+
+All of the above needs to hear a thing twice. The web app has two more ways
+to find an ad, both from the words rather than the sound, and neither makes a
+block:
+
+- **Missing from the transcript**: speech in the download that the feed's own
+  transcript doesn't have.
+- **Found by reading**: a language model marks the ads in the captions. Off
+  until you give it a model and turn it on for a show.
+
+They are cut from that episode only, and nothing is learned from them for
+others. See [`WEBAPP.md`](WEBAPP.md#missing-from-the-transcript).
+
 ## Finding repeats
 
 1. **Fingerprint.** Each episode is decoded with ffmpeg and turned into a

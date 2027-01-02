@@ -32,6 +32,9 @@
     // Left out of the feed's transcript: cut, unless kept here.
     ...(data.missing || []).map((m) => ({ ...m, byTranscript: true, value: m.type, saved: m.type, savedKept: m.kept,
                                           blocks: [], bumpers: [], own: [] })),
+    // Found by a language model in the captions: cut, unless kept here, or refused as too much of the episode.
+    ...(data.ads || []).map((a) => ({ ...a, byReading: true, value: a.type, saved: a.type, savedKept: a.kept,
+                                      blocks: [], bumpers: [], own: [] })),
   ];
   // False positives that play here: not on the timeline, only in a list of their own, to undo the flag.
   const falses = data.not_repeats.map((x) => ({ ...x, value: "ignored", saved: "ignored", bumpers: [] }));
@@ -80,6 +83,7 @@
     outro: '<path d="M19 5v14M5 12h10m0 0-4-4m4 4-4 4"/>',
     break: '<rect x="4" y="7" width="16" height="10" rx="2"/><path d="M8 14l1.5-4 1.5 4m-2.4-1.2h1.8M14 10v4h1a2 2 0 0 0 0-4z"/>',
     missing: '<path d="M4 7h16M4 12h6m4 0h6M4 17h16"/>',
+    read: '<path d="M12 7c-2-1.6-4.6-2-8-2v12c3.4 0 6 .4 8 2 2-1.6 4.6-2 8-2V5c-3.4 0-6 .4-8 2Zm0 0v12"/>',
     repeated: '<path d="M17 3l3 3-3 3M4 11V9a3 3 0 0 1 3-3h13M7 21l-3-3 3-3m13-2v2a3 3 0 0 1-3 3H4"/>',
     show: '<path d="m12 4 2.4 4.9 5.4.8-3.9 3.8.9 5.4L12 16.4 7.2 19l.9-5.4-3.9-3.8 5.4-.8z"/>',
     ignored: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="2.5"/>',
@@ -92,20 +96,32 @@
   const toast = (text, kind) => window.podblock?.toast(text, { kind });
 
   const isNew = (s) => s.manual && s.isNew;
-  const isCut = (s) => !s.removed && !s.deleted && !(s.byTranscript && s.kept)
+  const keepable = (s) => s.byTranscript || s.byReading;  // cut or kept, and nothing else to choose
+  const isCut = (s) => !s.removed && !s.deleted && !(keepable(s) && (s.kept || s.refused))
     && !(!s.manual && (s.value === "ignored" || s.value === "kept"));
   const allOwn = (s) => !s.manual && s.own.length > 0 && s.own.length === s.blocks.length;  // only blocks marked by hand
   function kind(s) {
     if (s.byPhrase) return s.type;
     if (s.byTranscript) return s.kept ? "ignored" : "missing";
+    if (s.byReading) return s.kept || s.refused ? "ignored" : "read";
     if (s.manual) return s.removed ? "removed" : "manual";
     if (s.deleted) return "removed";
     if (s.value === "auto") return s.is_break ? "break" : "repeated";
     return s.value === "kept" ? "ignored" : s.value;
   }
+  // What a card says of an ad found by reading. The reason is the model's own words, so it only ever goes in as text.
+  function readingHint(s) {
+    const what = `Found by reading${s.reason ? `: ${s.reason.replace(/\.$/, "")}` : ""}`;
+    if (s.refused) return `${what}. Not cut, as too much of the episode was marked`;
+    const also = s.kept && sections.find((o) => o !== s && isCut(o) && o.start < s.end - 1 && o.end > s.start + 1);
+    const now = also ? `Still cut here as ${name(also)}` : s.kept ? "Kept here" : "";
+    const then = s.kept === s.savedKept ? now : also ? now : s.kept ? "Will be put back" : "Will be cut";
+    return then ? `${what}. ${then}` : what;
+  }
   function name(s) {
     if (s.byPhrase) return s.type === "intro" ? "Intro (phrase)" : "Outro (phrase)";
     if (s.byTranscript) return s.kept ? "Kept" : "Not in transcript";
+    if (s.byReading) return s.kept ? "Kept" : s.refused ? "Not cut" : `${s.title} (read)`;
     if (s.manual) return isNew(s) ? "New section" : "Cut by hand";
     if (s.value === "auto") return s.is_break ? "Ad break" : "Repeat";
     return { intro: "Intro", outro: "Outro", show: "Local", kept: "Kept", ignored: "Not a repeat" }[s.value];
@@ -114,11 +130,11 @@
   // ---- what has changed -------------------------------------------------------
 
   function changes() {
-    const types = [], add = [], remove = [], del = [], missing = [];
+    const types = [], add = [], remove = [], del = [], missing = [], ads = [];
     for (const s of [...sections, ...falses]) {
       if (s.byPhrase) continue;
-      if (s.byTranscript) {
-        if (s.kept !== s.savedKept) missing.push({ start: s.start, end: s.end, keep: s.kept });
+      if (keepable(s)) {
+        if (s.kept !== s.savedKept) (s.byReading ? ads : missing).push({ start: s.start, end: s.end, keep: s.kept });
         continue;
       }
       if (isNew(s)) add.push({ start: s.start, end: s.end, as_block: !!s.asBlock, type: s.blockType || "show" });
@@ -128,11 +144,11 @@
         types.push({ type: s.value, blocks: s.blocks, bumpers: s.bumpers.map((b) => b.block), start: s.start, end: s.end });
       }
     }
-    return { types, add, remove, delete: del, missing };
+    return { types, add, remove, delete: del, missing, ads };
   }
   const unsaved = () => {
     const c = changes();
-    return c.types.length + c.add.length + c.remove.length + c.delete.length + c.missing.length;
+    return c.types.length + c.add.length + c.remove.length + c.delete.length + c.missing.length + c.ads.length;
   };
 
   function refreshBar() {
@@ -213,6 +229,11 @@
           changed ? "Undo" : s.kept ? "Cut again" : "Don't cut this") : null,
         h("span", { class: "hint" }, changed ? (s.kept ? "Will be put back" : "Will be cut")
                                              : s.kept ? "Not in the feed's transcript, kept here" : "Not in the feed's transcript")));
+    } else if (s.byReading) {
+      li.append(h("div", { class: "tl-item-row" },
+        editable && !s.refused ? h("button", { type: "button", class: "btn btn-ghost btn-xs", onclick: () => { s.kept = !s.kept; render(); } },
+          s.kept !== s.savedKept ? "Undo" : s.kept ? "Cut again" : "Don't cut this") : null,
+        h("span", { class: "hint" }, readingHint(s))));
     } else if (!s.manual) {
       const row = h("div", { class: "tl-item-row" }, allOwn(s) ? null : valueSelect(s));
       if (s.bumpers.length) row.append(h("span", { class: "hint" }, "Found from the bumpers around it"));
@@ -283,7 +304,7 @@
       }
       wave.append(s.region);
       s.label = h("div", { class: `tl-label k-${kind(s)}` },
-        !s.manual && !s.byPhrase && !s.byTranscript && !allOwn(s) && editable ? valueSelect(s, true) : h("span", { class: "tl-label-text" }, name(s)),
+        !s.manual && !s.byPhrase && !keepable(s) && !allOwn(s) && editable ? valueSelect(s, true) : h("span", { class: "tl-label-text" }, name(s)),
         h("button", { type: "button", class: "tl-chip", title: `${name(s)}, ${clock(s.start)}: click to zoom in`,
                       "aria-label": `${name(s)} at ${clock(s.start)}`, onclick: () => focusSection(s) },
           icon(KIND_ICONS[kind(s)] || KIND_ICONS.repeated)));
@@ -370,7 +391,7 @@
       for (const [band, b] of s.bands) {
         Object.assign(band.style, { left: `${xAt(b.start)}px`, width: `${Math.max(2, xAt(b.end) - xAt(b.start))}px` });
       }
-      const fullWidth = s.manual || s.byPhrase || s.byTranscript || !editable ? LABEL_W.text : LABEL_W.full;
+      const fullWidth = s.manual || s.byPhrase || keepable(s) || !editable ? LABEL_W.text : LABEL_W.full;
       let placed = null;
       for (const [mode, width] of [["full", fullWidth], ["chip", LABEL_W.chip]]) {
         const row = rows.findIndex((taken) => free(taken, left, left + width));
@@ -642,7 +663,7 @@
       const s = sections[i];
       if (isNew(s)) sections.splice(i, 1);
       else if (s.manual) s.removed = false;
-      else { s.value = s.saved; s.deleted = false; }
+      else { s.value = s.saved; s.deleted = false; if (keepable(s)) s.kept = s.savedKept; }
     }
     for (const s of falses) s.value = s.saved;
     selected = null;

@@ -194,9 +194,47 @@
     </label>
     <small class="hint">Transcribes each download to compare. For shows with inserted ads.</small>
     {% endif %}
+    {% if can_caption or podcast.hold_for_captions %}
+    <input type="hidden" name="captions_shown" value="true">
+    <label class="tl-check settings-check">
+      <input type="checkbox" name="hold_for_captions" value="true" {% if podcast.hold_for_captions %}checked{% endif %}>
+      Keep new episodes out of the feeds until their captions are done
+    </label>
+    <small class="hint">For {{ captions_hours }} hours at most. If the captions fail, the episode goes in without them.</small>
+    {% endif %}
+    {% if can_read or podcast.read_ads %}
+    <input type="hidden" name="ads_shown" value="true">
+    <label class="tl-check settings-check">
+      <input type="checkbox" name="read_ads" value="true" {% if podcast.read_ads %}checked{% endif %}>
+      Cut ads a language model finds in the captions
+    </label>
+    <small class="hint">{% if can_read %}Sends each new download's captions to the model, with the show's name and the episode's title.{% else %}There's no language model to ask, so new downloads aren't read.{% if can_sign_in %} <a href="/account#chatgpt">Sign in with ChatGPT</a>{% endif %}{% endif %}</small>
+    <label class="tl-check settings-check">
+      <input type="checkbox" name="leave_promos" value="true" {% if podcast.leave_promos %}checked{% endif %}>
+      Of those, leave in promos for other shows and the show's own plugs
+    </label>
+    <label class="tl-check settings-check">
+      <input type="checkbox" name="hold_for_ads" value="true" {% if podcast.hold_for_ads %}checked{% endif %}>
+      Keep new episodes out of the feeds until they've been read
+    </label>
+    <small class="hint">For {{ hold_hours }} hours at most. Otherwise an app may fetch an episode before its ads are out.</small>
+    {% elif can_caption and can_sign_in %}
+    <small class="hint">A language model can find new ads in the captions. <a href="/account#chatgpt">Sign in with ChatGPT</a> to use yours.</small>
+    {% endif %}
     <button class="btn btn-primary btn-sm" type="submit">Save</button>
   </form>
 </section>
+
+{% if can_read and podcast.read_ads and unread %}
+<section class="card settings-panel">
+  <h2>Episodes not read for ads</h2>
+  <p class="muted">{{ unread|length|plural('episode') }} downloaded before that was turned on. New downloads are read on their own.</p>
+  <form method="post" action="/podcasts/{{ podcast.id }}/read-ads"
+        data-confirm="Send the captions of {{ unread|length|plural('episode') }} ({{ unread|sum(attribute='duration')|duration }}) to the language model?">
+    <button class="btn btn-ghost btn-sm" type="submit">Read {{ 'it' if unread|length == 1 else 'them all' }}</button>
+  </form>
+</section>
+{% endif %}
 
 <section class="card settings-panel" id="phrases">
   <h2>Intro and outro phrases</h2>
