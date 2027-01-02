@@ -156,21 +156,6 @@
       </select>
     </label>
     <label class="field">
-      <span>Combine repeats less than</span>
-      <span class="input-with-unit">
-        <input class="input" type="number" name="fill_gaps" min="0" max="120" step="1" value="{{ podcast.fill_gaps|round|int }}" required>
-        <span class="muted">seconds apart</span>
-      </span>
-    </label>
-    <label class="field">
-      <span>Longest ad break</span>
-      <span class="input-with-unit">
-        <input class="input" type="number" name="max_break_minutes" min="1" max="30" step="0.5" value="{{ '%g' % (podcast.max_break / 60) }}" required>
-        <span class="muted">minutes</span>
-      </span>
-      <small class="hint">Bumpers further apart don't mark a break.</small>
-    </label>
-    <label class="field">
       <span>List episodes</span>
       <select class="input" name="sort">
         <option value="newest">Newest first</option>
@@ -221,6 +206,24 @@
     {% elif can_caption and can_sign_in %}
     <small class="hint">A language model can find new ads in the captions. <a href="/account#chatgpt">Sign in with ChatGPT</a> to use yours.</small>
     {% endif %}
+    <details class="settings-check">
+      <summary>Advanced cutting settings</summary>
+      <label class="field">
+        <span>Combine repeats less than</span>
+        <span class="input-with-unit">
+          <input class="input" type="number" name="fill_gaps" min="0" max="120" step="1" value="{{ podcast.fill_gaps|round|int }}" required>
+          <span class="muted">seconds apart</span>
+        </span>
+      </label>
+      <label class="field">
+        <span>Longest ad break</span>
+        <span class="input-with-unit">
+          <input class="input" type="number" name="max_break_minutes" min="1" max="30" step="0.5" value="{{ '%g' % (podcast.max_break / 60) }}" required>
+          <span class="muted">minutes</span>
+        </span>
+        <small class="hint">Bumpers further apart don't mark a break.</small>
+      </label>
+    </details>
     <button class="btn btn-primary btn-sm" type="submit">Save</button>
   </form>
 </section>

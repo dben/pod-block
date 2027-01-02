@@ -19,10 +19,12 @@ from ...app import (
     missing,
     phrases,
     private_feeds,
+    processing,
     reading,
     storage,
     transcriber,
 )
+from ...app.db import set_setting, setting
 from ..deps import admin_user, current_user, feed_url, get_db, wake_worker
 from ..templating import flash, page, plural
 
@@ -59,6 +61,32 @@ def _addresses(request: Request, token: str) -> list[dict]:
     return out
 
 
+NEW_SHOWS = "new_show_mode"
+
+
+def _defaults(request: Request, db: sqlite3.Connection) -> following.Defaults:
+    settings = request.app.state.settings
+    mode = setting(db, NEW_SHOWS)
+    captions_on = transcriber.ready(settings)
+    # A newly connected service can send audio outside this installation.
+    automatic = mode != "manual" and (not captions_on or mode in ("captions", "ads"))
+    return following.Defaults(automatic, captions_on, mode == "ads" and reading.available(settings),
+                              processing.COMPARE_WITH)
+
+
+@router.post("/new-show-defaults")
+def save_defaults(request: Request, mode: str = Form(...), user=Depends(admin_user),
+                  db: sqlite3.Connection = Depends(get_db)) -> Response:
+    settings = request.app.state.settings
+    if (mode not in ("manual", "local", "captions", "ads")
+            or (mode == "ads" and not reading.available(settings))
+            or (mode == "captions" and not transcriber.ready(settings))):
+        raise HTTPException(422, "Choose an available processing option.")
+    set_setting(db, NEW_SHOWS, mode)
+    flash(request, "Defaults saved for new podcasts. Existing shows keep their settings.")
+    return RedirectResponse("/", status_code=303)
+
+
 def _home(request: Request, user, db: sqlite3.Connection, view: str = "mine", status_code: int = 200,
           search: str = "", **context) -> Response:
     view = view if view in {"mine", "all"} else "mine"
@@ -74,6 +102,7 @@ def _home(request: Request, user, db: sqlite3.Connection, view: str = "mine", st
     mine = len(shown) if view == "mine" else sum(p["subscribed"] for p in shown)
     expired_total = sum(p["expired_count"] for p in shown if p["subscribed"])
     return page(request, "home.html", status_code=status_code, title="Podcasts", nav="podcasts", user=user,
+                defaults=_defaults(request, db), can_read=reading.available(request.app.state.settings),
                 podcasts=shown, view=view, mine_count=mine, all_count=everything, expired_total=expired_total,
                 omni_addresses=_addresses(request, private_feeds.omni_token(db, user["id"])),
                 space=storage.space(db, request.app.state.settings.media_dir), search=search, **context)
@@ -117,18 +146,24 @@ def archive_all_expired(request: Request, user=Depends(current_user),
 
 
 @router.post("/podcasts")
-def add_podcast(request: Request, url: str = Form(""), user=Depends(current_user),
+def add_podcast(request: Request, url: str = Form(""), use_defaults: bool = Form(False),
+                user=Depends(current_user),
                 db: sqlite3.Connection = Depends(get_db)) -> Response:
     """Follow the feed at a web address, or search the podcast directory for anything else."""
     address = directory.as_address(url)
     if address is None:
         return RedirectResponse(f"/?{urlencode({'search': url.strip()})}" if url.strip() else "/", status_code=303)
     try:
-        result = following.add_podcast(db, directory.apple_feed(address) or address)
+        defaults = _defaults(request, db) if use_defaults else None
+        result = following.add_podcast(db, directory.apple_feed(address) or address, defaults)
     except (following.RefreshError, directory.DirectoryError) as e:
         return _home(request, user, db, status_code=422, url=url, error=f"Couldn't add that feed: {e}.")
     library.subscribe(db, user["id"], result.podcast_id)
-    flash(request, f"Added, with {result.added:,} episodes." if result.added else "Added.")
+    if result.queued:
+        wake_worker(request)
+        flash(request, f"Added. Preparing {plural(result.queued, 'episode')} for your feed.")
+    else:
+        flash(request, f"Added, with {result.added:,} episodes." if result.added else "Added.")
     return RedirectResponse(f"/podcasts/{result.podcast_id}", status_code=303)
 
 

@@ -1424,3 +1424,18 @@ def test_old_timings_are_let_go(env):
     assert timings.prune(env.db) == 0
     assert timings.prune(env.db, now=time.time() + (timings.KEEP_DAYS + 1) * 86400) == count
     assert not timed(env)
+
+
+def test_automatic_add_processes_only_the_latest_four_and_future_releases(env):
+    from fakes import item as feed_item
+
+    other = "https://example.org/automatic.rss"
+    env.web.pages[other] = rss(*(feed_item(n, guid=f"auto-{n}") for n in range(1, 6)))
+    env.client.post("/podcasts", data={"url": other, "use_defaults": "true"})
+    worker.run_queue(env.settings)
+    rows = env.db.execute("SELECT guid, state FROM episodes WHERE guid LIKE 'auto-%' ORDER BY guid").fetchall()
+    assert [r["state"] for r in rows] == [None, "ready", "ready", "ready", "ready"]
+    assert len(env.cdn.fetched) == 4
+    pod = env.db.execute("SELECT id FROM podcasts WHERE feed_url = ?", (other,)).fetchone()[0]
+    env.web.pages[other] = rss(*(feed_item(n, guid=f"auto-{n}") for n in range(1, 7)))
+    assert following.refresh(env.db, pod).queued == 1

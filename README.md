@@ -78,7 +78,19 @@ shows how much space downloads take.
 
 ![Home page: three podcasts, each with its ready count and minutes cut, and the storage bar](docs/screenshots/home.png)
 
-### 2. Download episodes
+### 2. Choose how to remove ads
+
+With local repeat detection, adding a show starts up to four recent episodes
+and downloads future releases automatically. Copy the address from the
+show’s **Private feed** tab into your podcast app.
+
+With a transcriber connected, the admin first chooses **New show defaults**
+on the home page. Choose **Automatic · repeats, transcripts and model ad checks**
+to use all three on new shows. This can use credits for audio transcription
+and model requests. The choice applies to shows added by anyone. Existing
+shows keep their settings.
+
+To download older episodes or use manual downloads, follow these steps.
 
 Open a show and pick episodes. Click an episode's artwork to select it, and
 shift-click another to select everything between. On a phone, tap the
@@ -90,7 +102,7 @@ episodes of a show to compare, so it brings the next few along and cuts
 those too.
 
 Each row shows where its episode is: queued, downloading, cutting, ready
-with its new length, or cleaned up. Above the list:
+with the time removed, or cleaned up. Above the list:
 
 - **All**, **Archived** and **Filtered** are the lists. Archive episodes
   you're done with to clear them out of the way.
@@ -178,7 +190,7 @@ The **Settings** tab is shared by everyone who follows the show.
 | Combine repeats less than | 4 seconds apart | so a new ad between two known ones goes too |
 | Longest ad break | 8 minutes | bumpers further apart don't mark a break |
 | List episodes | newest first | |
-| Download new episodes as they appear | off | |
+| Download new episodes as they appear | from New show defaults | |
 
 **Intro and outro phrases** cut by what's said, for shows whose intro isn't
 a fixed tune. List phrases that end the intro or start the outro, and
@@ -233,8 +245,8 @@ Or point pod-block at any OpenAI-compatible server:
 | `PODBLOCK_LLM_KEY` | its key, if it needs one |
 | `PODBLOCK_LLM_EFFORT` | its reasoning level, e.g. `low`, if it takes one |
 
-Then turn on **Cut ads a language model finds in the captions** in a show's
-Settings. It's off for every show until you do. Each new download's captions,
+Enable model checks in **New show defaults** or turn on **Cut ads a language
+model finds in the captions** in an existing show's Settings. Each new download's captions,
 with the show's and episode's titles, are sent to the model; an hour of
 talk is about 23,000 tokens. Episodes you already have are only read when you
 ask.

@@ -48,6 +48,7 @@
       x-data="{ busy: false, find: false,
                 check(v) { v = v.trim(); this.find = !!v && !/^(https?|feed|itpc|pcast|podcast):\/\/|^[\w-]+(\.[\w-]+)+\//i.test(v) } }"
       x-init="check($refs.q.value)">
+  <input type="hidden" name="use_defaults" value="true">
   <label class="field add-feed-field">
     <span>Add a podcast</span>
     <input class="input" type="text" name="url" value="{{ url or '' }}" required x-ref="q" @input="check($event.target.value)"
@@ -59,6 +60,36 @@
   </button>
   {% if error %}<p class="alert alert-error add-feed-error" role="alert">{{ error }}</p>{% endif %}
 </form>
+
+<div class="new-shows">
+  <span>{% if defaults.automatic %}New shows start with up to {{ defaults.initial }} recent episodes and download new releases.
+    {% if defaults.ads %}Repeats and ads found in captions are cut before publishing, with a time limit.
+    {% elif defaults.captions %}Checks repeats and compares available transcripts.
+    {% else %}Checks for repeated audio.{% endif %}
+  {% else %}New shows wait for you to download episodes.{% endif %}</span>
+  {% if user.is_admin %}
+  <details {% if defaults.captions and not defaults.automatic %}open{% endif %}>
+    <summary>New show defaults</summary>
+    <form method="post" action="/new-show-defaults">
+      <label class="field">
+        <span>For new shows added by anyone</span>
+        <select class="input" name="mode">
+          {% if can_read %}<option value="ads" {% if defaults.ads %}selected{% endif %}>Automatic · repeats, transcripts and model ad checks</option>{% endif %}
+          {% if defaults.captions %}
+          <option value="captions" {% if defaults.automatic and not defaults.ads %}selected{% endif %}>Automatic · repeats and transcripts</option>
+          {% else %}
+          <option value="local" {% if defaults.automatic %}selected{% endif %}>Automatic · repeated audio</option>
+          {% endif %}
+          <option value="manual" {% if not defaults.automatic %}selected{% endif %}>Manual downloads</option>
+        </select>
+      </label>
+      {% if defaults.captions %}<small>Automatic downloads can send audio to your transcriber. Model checks also send captions and titles to your language model. Both may use paid credits.</small>{% endif %}
+      {% if not can_read %}<small>For model ad checks, connect a transcriber and a language model in <a href="/account">Account</a>.</small>{% endif %}
+      <button class="btn btn-primary btn-sm" type="submit">Save defaults</button>
+    </form>
+  </details>
+  {% endif %}
+</div>
 
 {% if search and found is defined %}
 <section class="search-results" aria-labelledby="search-head">
@@ -94,6 +125,7 @@
       {% else %}
       <form class="podcast-pick" method="post" action="/podcasts" x-data="{ busy: false }" @submit="busy = true">
         <span class="muted truncate" title="{{ s.feed_url }}">{{ 'Here already' if have else s.feed_url }}</span>
+        <input type="hidden" name="use_defaults" value="true">
         <input type="hidden" name="url" value="{{ s.feed_url }}">
         <button class="btn btn-primary btn-sm" type="submit" :disabled="busy">
           <span x-show="!busy">{{ 'Subscribe' if have else 'Add' }}</span>

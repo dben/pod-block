@@ -106,10 +106,15 @@ on Kubernetes, with backups and upgrades, see `deployment/README.md`.
 - **Feeds that move.** A permanent redirect (301 or 308) or
   `itunes:new-feed-url` updates the stored address, unless another podcast
   has it already.
-- **New episodes.** They can download on their own, set per podcast (off by
-  default). Only episodes that appear after the feed was added count, and at
-  most 5 a refresh, so a feed that re-issues its back catalogue can't queue
-  hundreds.
+- **New show defaults.** The home page and directory use these when adding
+  a feed for the first time. With just repeat detection, automatic downloads
+  start immediately. If a transcriber is configured, the admin must first
+  save an automatic option on the home page. This applies to everyone.
+  Audio may go to a paid transcriber. Model checks also send the captions
+  and titles to the model. Re-adding a show preserves its settings.
+- **Automatic downloads.** The initial batch takes up to four recent
+  episodes with audio, skipping processing filters. Later refreshes queue
+  at most five new episodes each. Manual mode leaves the choice to you.
 - **Removing.** The admin's, at the foot of Settings. It asks first and says
   what happens: episodes never downloaded are deleted; downloaded ones, and
   the blocks learned from the show, stay (blocks may be ads other shows
@@ -295,8 +300,8 @@ With a transcriber, an episode left with no timed transcript gets a
 - It names its episode in its payload rather than holding it, so the
   episode stays ready and editable meanwhile. Captions jobs take worker
   threads of their own (`PODBLOCK_CAPTION_WORKERS`).
-- "Keep new episodes out of the feeds until their captions are done" (off by
-  default, in a show's settings) holds each new episode from its first cut
+- "Keep new episodes out of the feeds until their captions are done" (on for the
+  automatic transcript option without model checks) holds each new episode from its first cut
   until its captions are made, and until any cut they bring about is. Captions
   that fail or are cancelled let it in without them, and so do 24 hours. An
   episode that needs none, as its feed's transcript will do, isn't held, nor
@@ -397,7 +402,7 @@ A fingerprint finds an ad once it has played before, so a new ad, or one
 the host words afresh each week, is missed. A language model can find those
 by reading the captions (`podblock/app/reading.py`, `podblock/app/ad_job.py`).
 
-- **Turning it on.** It is off for every show. With a model (ChatGPT signed
+- **Turning it on.** New shows inherit the admin’s choice. With a model (ChatGPT signed
   in to, or `PODBLOCK_LLM_*` set) and a transcriber, a show's settings have "Cut ads a
   language model finds in the captions". From then on each new download is
   read. Episodes downloaded before aren't, unless you press "Read them all"
@@ -427,8 +432,8 @@ by reading the captions (`podblock/app/reading.py`, `podblock/app/ad_job.py`).
   the episode's page says why, with Read again. A used-up allowance stops
   every episode for an hour at a time.
 - **Holding new episodes.** An app may fetch an episode before its ads are
-  out. "Keep new episodes out of the feeds until they've been read" (off by
-  default) holds each new one until it has been read and cut, or for 3 hours
+  out. "Keep new episodes out of the feeds until they've been read" (on with
+  automatic model checks) holds each new one until it has been read and cut, or for 3 hours
   from its first cut, whichever is sooner. Giving up or cancelling lets it
   out too. Only new episodes are held, never one that was already out.
 - **Another download.** Finds belong to the file they were made from. When a
@@ -657,13 +662,13 @@ The Settings tab, shared by everyone who follows the show:
 | Combine repeats less than | 4 seconds apart (0 to 120) |
 | Longest ad break | 8 minutes |
 | List episodes | newest first |
-| Download new episodes as they appear | off |
+| Download new episodes as they appear | from New show defaults |
 | Leave cleaned-up episodes in the feed | off (see [On demand](#on-demand)) |
 | Cut what the feed's transcript leaves out | on when the feed has transcripts and a transcriber is set |
-| Keep new episodes out of the feeds until their captions are done | off; shown when a transcriber is set (see [Captions](#captions)) |
-| Cut ads a language model finds in the captions | off; shown when there is a model and a transcriber (see [Ads found by reading](#ads-found-by-reading)) |
+| Keep new episodes out of the feeds until their captions are done | on for automatic transcripts without model checks, shown when a transcriber is set (see [Captions](#captions)) |
+| Cut ads a language model finds in the captions | on for automatic model checks, shown when there is a model and a transcriber (see [Ads found by reading](#ads-found-by-reading)) |
 | Of those, leave in promos for other shows and the show's own plugs | off |
-| Keep new episodes out of the feeds until they've been read | off |
+| Keep new episodes out of the feeds until they've been read | on for automatic model checks |
 
 Below them, the show's intro and outro phrases, and for the admin, Remove
 podcast.
@@ -911,7 +916,8 @@ only looks at fingerprinted ones, so they don't affect it.
 | `GET /p/{token}/{key}.chapters.json` | no | its chapters, moved to fit the cut |
 | `GET /p/{token}/{key}.transcript.{vtt,srt,json}` | no | its transcript, moved to fit the cut |
 | `GET /` (`?view=all`) | yes | your podcasts, or every podcast with Subscribe |
-| `POST /podcasts` | yes | add a feed |
+| `POST /new-show-defaults` | admin | choose `manual`, `local`, `captions` or `ads` as the `mode` |
+| `POST /podcasts` | yes | add a feed (send `use_defaults=true` to apply new show defaults) |
 | `GET /podcasts/{id}?view=&q=&page=&tab=` | yes | show header and a tab: episodes (`view` = active, archived, downloaded, grabbed or filtered), `feed`, `filters` or `settings`; `partial=1` gives only the rows |
 | `POST /podcasts/{id}/refresh` | yes | refresh now |
 | `POST /podcasts/{id}/episodes` | yes | `action` on `ids`: archive, unarchive, archive_older, download, reprocess, keep, unkeep or archive_expired; JSON when asked |

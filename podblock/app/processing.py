@@ -335,7 +335,9 @@ def run(ctx: Context, settings: Settings) -> None:
         learn = not ep["skip_processing"]  # a filter keeps it out: cut it with known repeats, learn nothing from it
         have = ctx.db.execute("SELECT COUNT(*) FROM episodes WHERE podcast_id = ? AND fingerprint_path IS NOT NULL "
                               "AND skip_processing = 0", (ep["podcast_id"],)).fetchone()[0]
-        extra = companions(ctx.db, ep, COMPARE_WITH - have) if learn else []
+        # The initial batch already includes the comparison episodes.
+        initial = json.loads(ctx.job["payload"] or "{}").get("initial")
+        extra = companions(ctx.db, ep, COMPARE_WITH - have) if learn and not initial else []
         group += take_along(ctx.db, ctx.job["id"], [c["id"] for c in extra], f"Coming along with “{ep['title']}”")
         for other in group[1:]:
             if not _fetch(ctx, settings, store, paths, other, cache):

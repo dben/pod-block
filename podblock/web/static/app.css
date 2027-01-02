@@ -235,6 +235,11 @@ code { font-family: var(--mono); font-size: 0.88em; background: var(--surface-3)
   display: grid; grid-template-columns: 1fr auto; align-items: end; gap: 12px;
   padding: 16px; margin-bottom: 24px;
 }
+.new-shows { margin: -10px 0 24px; font-size: .9rem; }
+.new-shows summary { cursor: pointer; color: var(--accent); margin-top: 6px; }
+.new-shows form { display: grid; gap: 10px; max-width: 540px; margin-top: 12px; }
+.new-shows .field { min-width: 0; }
+.new-shows .btn { justify-self: start; }
 .add-feed .btn { min-width: 112px; }
 .add-feed-error { grid-column: 1 / -1; }
 @media (max-width: 720px) {
@@ -848,6 +853,8 @@ select.input { appearance: auto; }
   .tabs a { white-space: nowrap; padding: 0 10px; gap: 6px; font-size: 0.86rem; }
 }
 .settings-check { flex: 1 1 100%; }
+.settings-check summary { cursor: pointer; color: var(--accent); }
+.settings-check .field { margin-top: 12px; }
 
 /* ---- users and account ---------------------------------------------------- */
 
