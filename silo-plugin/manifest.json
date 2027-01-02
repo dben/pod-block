@@ -1,0 +1,56 @@
+{
+  "plugin_id": "dben.pod-block",
+  "version": "0.1.0",
+  "checksum": "set by build.sh",
+  "silo_api_version": "v1",
+  "category": "Requests",
+  "presentation": {
+    "display_name": "Podcast Requests",
+    "summary": "A page for finding podcasts and adding them to pod-block.",
+    "description_markdown": "People browse Apple's podcast charts or search, and request a show. pod-block adds it right away.",
+    "setup_markdown": "1. In pod-block, open **Account** and press **Make a key** under **API key for apps**.\n2. Enter pod-block's address and the key below.\n3. Press **Check Connection**, then save.\n\nThe page opens for people who can see your podcast library.",
+    "homepage_url": "https://github.com/dben/pod-block",
+    "source_url": "https://github.com/dben/pod-block/tree/main/silo-plugin",
+    "license_spdx": "MIT"
+  },
+  "supported_platforms": [
+    { "os": "linux", "arch": "amd64" },
+    { "os": "linux", "arch": "arm64" }
+  ],
+  "metadata": { "configuration_check": true },
+  "capabilities": [
+    {
+      "type": "http_routes.v1",
+      "id": "requests",
+      "display_name": "Podcast Requests",
+      "description": "The page where people request podcasts."
+    }
+  ],
+  "http_routes": [
+    { "id": "page", "method": "GET", "path": "/", "access": "authenticated", "navigable": true, "navigation_label": "Podcast Requests", "navigation_kind": "user" },
+    { "id": "files", "method": "GET", "path": "/files/*", "access": "authenticated" },
+    { "id": "charts", "method": "GET", "path": "/api/charts", "access": "authenticated" },
+    { "id": "chart", "method": "GET", "path": "/api/charts/*", "access": "authenticated" },
+    { "id": "search", "method": "GET", "path": "/api/search", "access": "authenticated" },
+    { "id": "requests", "method": "GET", "path": "/api/requests", "access": "authenticated" },
+    { "id": "request", "method": "POST", "path": "/api/requests", "access": "authenticated" }
+  ],
+  "global_config_schema": [
+    {
+      "key": "podblock",
+      "title": "pod-block",
+      "required": true,
+      "destination_fields": ["url"],
+      "json_schema": "{\"type\":\"object\",\"properties\":{\"url\":{\"type\":\"string\"},\"key\":{\"type\":\"string\",\"writeOnly\":true},\"libraries\":{\"type\":\"string\"},\"country\":{\"type\":\"string\"}},\"required\":[\"url\",\"key\"],\"additionalProperties\":false}",
+      "admin_form": {
+        "submit_label": "Save",
+        "fields": [
+          { "key": "url", "label": "Address", "description": "As the Silo server reaches it.", "control": "ADMIN_FORM_CONTROL_TEXT", "placeholder": "http://pod-block:8000", "required": true },
+          { "key": "key", "label": "API key", "description": "From pod-block's Account page.", "control": "ADMIN_FORM_CONTROL_PASSWORD", "required": true, "secret": true },
+          { "key": "libraries", "label": "Podcast libraries", "description": "The page opens only for people who can see one of these Silo libraries. Separate names with commas. Blank: any with \"podcast\" in its name. *: everyone.", "control": "ADMIN_FORM_CONTROL_TEXT", "placeholder": "Podcasts" },
+          { "key": "country", "label": "Charts from", "description": "Two-letter country code.", "control": "ADMIN_FORM_CONTROL_TEXT", "placeholder": "us", "validation": { "pattern": "^([A-Za-z]{2})?$" } }
+        ]
+      }
+    }
+  ]
+}

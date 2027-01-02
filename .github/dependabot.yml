@@ -13,6 +13,17 @@ updates:
       python-packages:
         update-types: [minor, patch]  # one pull request for these; a major version gets its own
 
+  # The Silo plugin
+  - package-ecosystem: gomod
+    directory: /silo-plugin
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      go-modules:
+        patterns: ["*"]
+
   - package-ecosystem: github-actions
     directory: /
     schedule:

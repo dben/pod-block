@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Podcast Requests</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="referrer" content="no-referrer">
+<!-- The page is on Silo's own address, so it runs only its own script and talks only to Silo. Artwork is Apple's. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; img-src https:; base-uri 'none'; form-action 'none'">
+<link rel="stylesheet" href="files/page.css">
+<script src="files/page.js" defer></script>
+</head>
+<body data-person="{{.Person}}" data-country="{{.Country}}">
+<main>
+  <a class="back" href="/">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+    Back to Silo
+  </a>
+  <header class="head">
+    <div>
+      <h1>Podcast Requests</h1>
+      <p>Ask for podcasts that aren't here yet, and follow your requests.</p>
+    </div>
+    <form id="search" role="search">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+      <input id="q" type="search" placeholder="Search podcasts" aria-label="Search podcasts" maxlength="200" autocomplete="off" enterkeyhint="search">
+    </form>
+  </header>
+  <nav class="tabs" aria-label="Podcast requests">
+    <a id="tab-discover" href="#">Discover</a>
+    <a id="tab-yours" href="#yours">Yours <span id="count" hidden></span></a>
+  </nav>
+  <div id="view"></div>
+</main>
+<dialog id="show" aria-labelledby="show-name">
+  <button class="close" type="button" aria-label="Close" data-close>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+  </button>
+  <div id="show-art"></div>
+  <div>
+    <h2 id="show-name"></h2>
+    <p id="show-author"></p>
+    <p id="show-meta" class="meta"></p>
+    <div id="show-actions"></div>
+  </div>
+</dialog>
+<p id="toast" role="status"></p>
+<noscript><p class="note">This page needs JavaScript.</p></noscript>
+</body>
+</html>

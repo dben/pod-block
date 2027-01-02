@@ -51,6 +51,35 @@ jobs:
       - name: Test
         run: uv run --no-sync pytest -q
 
+  # The plugin that adds Podcast Requests to Silo. Each zip is an artifact of the run, ready to upload to Silo.
+  silo-plugin:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: silo-plugin
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+          cache-dependency-path: silo-plugin/go.sum
+      - name: Lint
+        run: test -z "$(gofmt -l . | tee /dev/stderr)" && go vet ./... && node --check page/page.js
+      - name: Test
+        run: go test ./...
+      - name: Build the zips
+        run: ./build.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          path: silo-plugin/dist/pod-block-silo-plugin-linux-amd64.zip
+          archive: false  # it's a zip already
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          path: silo-plugin/dist/pod-block-silo-plugin-linux-arm64.zip
+          archive: false
+          if-no-files-found: error
+
   image:
     needs: [lint, test]
     runs-on: ubuntu-latest

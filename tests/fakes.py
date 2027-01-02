@@ -4,7 +4,7 @@ import subprocess
 
 import numpy as np
 
-from podblock.app import following
+from podblock.app import directory, following
 from podblock.feed import Fetched
 
 URL = "https://example.com/show.rss"
@@ -66,6 +66,26 @@ class FakeWeb:
         body = self.pages[url]
         tag = f'"{hash(body)}"'
         return Fetched(None if etag == tag else body, tag, None, self.moves.get(url))
+
+
+class FakeDirectory:
+    """Stands in for Apple's search and lookup."""
+
+    def __init__(self, monkeypatch):
+        self.shows: list[dict] = []
+        self.calls: list[tuple] = []
+        monkeypatch.setattr(directory, "_get", self.get)
+
+    def get(self, url, **params):
+        self.calls.append((url, params))
+        if url == directory.LOOKUP_URL:
+            return [s for s in self.shows if str(s["collectionId"]) in params["id"].split(",")]
+        return self.shows
+
+    def show(self, n, feed_url, **kw):
+        self.shows.append({"collectionId": n, "collectionName": f"Found {n}", "artistName": "Someone",
+                           "feedUrl": feed_url, "artworkUrl600": f"https://img.example.com/{n}.jpg",
+                           "primaryGenreName": "Comedy", "trackCount": 12, **kw})
 
 
 def fake_audio(seconds, seed):

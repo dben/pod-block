@@ -290,6 +290,18 @@ MIGRATIONS = [
     ALTER TABLE podcasts ADD COLUMN hold_for_captions INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE episodes ADD COLUMN captions_hold_until REAL;  -- out of the private feeds until they're done, or this
     """,
+    # 25: podcasts other apps add through the API, and who asked for them there (podcast_requests.py)
+    """
+    ALTER TABLE podcasts ADD COLUMN apple_id INTEGER;  -- its number in Apple's directory, when it was added by it
+    CREATE TABLE podcast_requests (
+        requester TEXT NOT NULL,  -- who asked, as the app they asked in names them
+        podcast_id INTEGER NOT NULL REFERENCES podcasts(id) ON DELETE CASCADE,
+        name TEXT,  -- theirs, to show
+        requested_at REAL NOT NULL,
+        PRIMARY KEY (requester, podcast_id)
+    );
+    CREATE INDEX podcast_requests_podcast ON podcast_requests(podcast_id);
+    """,
 ]
 
 

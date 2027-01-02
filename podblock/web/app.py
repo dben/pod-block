@@ -19,7 +19,7 @@ from ..app.config import Settings
 from ..app.db import connect, prepare, setting
 from ..app.worker import JobProcess, in_process
 from .deps import LoginRequired, get_db
-from .routes import auth, chatgpt, downloads, episodes, jobs, openrouter, podcasts, private_feeds, timings, users
+from .routes import api, auth, chatgpt, downloads, episodes, jobs, openrouter, podcasts, private_feeds, timings, users
 from .templating import STATIC
 
 SESSION_DAYS = 30
@@ -70,7 +70,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(SessionMiddleware, secret_key=secret, session_cookie="podblock_session",
                        max_age=SESSION_DAYS * 86400, same_site="lax", https_only=settings.secure_cookies)
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
-    for routes in (auth, chatgpt, openrouter, podcasts, episodes, jobs, private_feeds, users, downloads, timings):
+    for routes in (auth, chatgpt, openrouter, podcasts, episodes, jobs, private_feeds, users, downloads, timings,
+                   api):
         app.include_router(routes.router)
 
     @app.exception_handler(LoginRequired)
@@ -81,6 +82,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if "text/html" in request.headers.get("accept", ""):
             return RedirectResponse(target, status_code=303)
         return JSONResponse({"detail": "login required"}, status_code=401)
+
+    @app.exception_handler(api.ApiError)
+    async def api_error(request: Request, exc: api.ApiError) -> Response:
+        return JSONResponse({"error": exc.message}, status_code=exc.status)
 
     @app.exception_handler(RequestValidationError)
     async def bad_request(request: Request, exc: RequestValidationError) -> Response:
