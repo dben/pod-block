@@ -753,3 +753,19 @@ def test_recut_keeps_published_audio_and_respects_retry_time(env):
     env.run()
     assert len(env.model.asked) == 1 and env.ep()["ads_next_at"] == deadline
     assert ad_job.due(env.db, env.settings, now=deadline + 1) == [env.id]
+
+
+def test_captions_can_start_before_fingerprinting_and_ads_only_render(env, monkeypatch):
+    env.turn_on()
+    calls = []
+    fingerprint = processing.fingerprint_file
+
+    def check(*args):
+        calls.append(env.jobs("captions")[0]["state"])
+        return fingerprint(*args)
+
+    monkeypatch.setattr(processing, "fingerprint_file", check)
+    env.process()
+    assert calls == ["queued"]
+    assert len(env.jobs("process")) == 1 and len(env.jobs("render")) == 1
+    assert env.cut() == [(21, 35)]

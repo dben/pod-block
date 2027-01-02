@@ -246,10 +246,10 @@ def queue(db: sqlite3.Connection, settings: Settings, episode_ids: list[int], us
             with transaction(db):
                 db.execute("UPDATE episodes SET ads_next_at = ? WHERE id = ?", (until, ep_id))
             continue
-        if db.execute(f"SELECT 1 FROM jobs WHERE kind = ? AND state IN ({sql(ACTIVE)}) "
-                      "AND json_extract(payload, '$.episode') = ?", (KIND, ep_id)).fetchone():
-            continue
         with transaction(db):
+            if db.execute(f"SELECT 1 FROM jobs WHERE kind = ? AND state IN ({sql(ACTIVE)}) "
+                          "AND json_extract(payload, '$.episode') = ?", (KIND, ep_id)).fetchone():
+                continue
             enqueue_task(db, KIND, user_id, json.dumps({"episode": ep_id}))
             db.execute("UPDATE episodes SET ads_next_at = NULL WHERE id = ?", (ep_id,))
         queued.append(ep_id)
@@ -270,7 +270,7 @@ def requeue(db: sqlite3.Connection, podcast_id: int, user_id: int | None, note: 
                       "(ads_found IS NOT NULL OR ads_cut IS NOT NULL)", (podcast_id, READY)).fetchall()
     pod = _podcast(db, podcast_id)
     stale = [ep["id"] for ep in rows if cuts(ep, pod) != saved(ep)]
-    return len(enqueue(db, "process", stale, user_id, skip_ready=False, payload=json.dumps({"recut": True}),
+    return len(enqueue(db, "render", stale, user_id, skip_ready=False, payload=json.dumps({"recut": True}),
                        note=note))
 
 

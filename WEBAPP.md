@@ -178,9 +178,12 @@ on Kubernetes, with backups and upgrades, see `deployment/README.md`.
   anything else becomes MP3) at the nearest standard bitrate, with a 40 ms
   fade either side of each join. Tags and cover art are copied. Kept
   stretches under a second between two cuts go too.
-- **Re-cuts.** When a download finds new blocks, the show's other ready
-  episodes are queued to be cut again; those whose cut wouldn't change are
-  done in moments. A re-cut never sets off more re-cuts.
+- **Re-cuts.** An ad or phrase change uses the saved repeat report. A
+  transcript comparison or a change to known repeats refreshes that report
+  without learning more blocks. A background job checks older episodes of
+  the show against newly learned blocks. Only matches need another scan.
+  The last successful cut stays in the feeds during an update. If the
+  stretches kept and chapters are unchanged, the audio file stays as it is.
 
 ### The episode page
 
@@ -278,7 +281,7 @@ Chapters and transcripts are moved to fit the cut
 ### Captions
 
 With a transcriber, an episode left with no timed transcript gets a
-`captions` job once it is cut (`podblock/app/captions.py`). That is
+`captions` job as soon as the publisher’s transcripts have been checked, alongside fingerprinting (`podblock/app/captions.py`). That is
 [OpenRouter](#captions-with-openrouter), or
 [a Whisper of your own](#a-whisper-of-your-own).
 

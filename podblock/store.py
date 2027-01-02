@@ -16,6 +16,7 @@ Blocks marked by hand (`by_hand`) are always of one podcast.
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import time
 from collections.abc import Iterator
@@ -516,12 +517,24 @@ class Store:
         """Every block's hashes, block ids and times, kept in memory until blocks change."""
         if self._index is None:
             rows = self.db.execute("SELECT id, hashes, times FROM segments").fetchall()
-            hashes = [np.frombuffer(r["hashes"], "<u4") for r in rows]
-            times = [np.frombuffer(r["times"], "<i4") for r in rows]
-            ids = np.repeat(np.array([r["id"] for r in rows], dtype=np.int64), [len(h) for h in hashes])
-            self._index = (np.concatenate([np.zeros(0, "<u4"), *hashes]).astype(np.uint32), ids,
-                           np.concatenate([np.zeros(0, "<i4"), *times]).astype(np.int64))
+            self._index = self._build_index(rows)
         return self._index
+
+    @staticmethod
+    def _build_index(rows: list[sqlite3.Row]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        hashes = [np.frombuffer(r["hashes"], "<u4") for r in rows]
+        times = [np.frombuffer(r["times"], "<i4") for r in rows]
+        ids = np.repeat(np.array([r["id"] for r in rows], dtype=np.int64), [len(h) for h in hashes])
+        return (np.concatenate([np.zeros(0, "<u4"), *hashes]).astype(np.uint32), ids,
+                np.concatenate([np.zeros(0, "<i4"), *times]).astype(np.int64))
+
+    def for_blocks(self, blocks: list[int]) -> Store:
+        """A separate read view for a batch of scans against just these blocks."""
+        view = Store.on(self.db, self.config)
+        rows = self.db.execute("SELECT id, hashes, times FROM segments WHERE id IN "
+                               "(SELECT value FROM json_each(?))", (json.dumps(blocks),)).fetchall()
+        view._index = self._build_index(rows)
+        return view
 
     def visible_segments(self, podcast_id: int | None, ignored: bool = False) -> np.ndarray:
         """Ids of the blocks that apply to an episode of `podcast_id`; ignored ones only with `ignored`."""

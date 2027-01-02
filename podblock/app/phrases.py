@@ -43,7 +43,7 @@ from pathlib import Path
 from . import chapters
 from .db import transaction
 from .jobs import enqueue
-from .states import READY
+from .states import IN_USE, sql
 
 MAX_PHRASES = 20  # of each kind, per podcast
 MAX_CHARS = 100  # in a phrase
@@ -261,10 +261,10 @@ def requeue(db: sqlite3.Connection, podcast_id: int, user_id: int | None, episod
             note: str | None = None) -> int:
     """Queue the podcast's ready episodes (or these of them) whose phrase cuts are no longer what they were cut
     with. Returns how many were queued."""
-    rows = db.execute("SELECT * FROM episodes WHERE podcast_id = ? AND state = ? AND transcripts IS NOT NULL "
-                      "AND transcripts != '[]'", (podcast_id, READY)).fetchall()
+    rows = db.execute(f"SELECT * FROM episodes WHERE podcast_id = ? AND state IN ({sql(IN_USE)}) "
+                      "AND transcripts IS NOT NULL AND transcripts != '[]'", (podcast_id,)).fetchall()
     want = set(episode_ids) if episode_ids is not None else None
     stale = [ep["id"] for ep in rows
              if (want is None or ep["id"] in want) and for_episode(db, ep) != saved(ep)]
-    return len(enqueue(db, "process", stale, user_id, skip_ready=False, payload=json.dumps({"recut": True}),
+    return len(enqueue(db, "render", stale, user_id, skip_ready=False, payload=json.dumps({"recut": True}),
                        note=note))

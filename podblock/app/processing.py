@@ -26,10 +26,10 @@ from ..matcher import MatchParams
 from ..pipeline import Paths, episode_report, find_common_blocks, load_fingerprint, rescan
 from ..store import BUMPER, BUMPER_IN, BUMPER_OUT, IGNORED, INTRO, KEPT, OUTRO, PODCAST_TYPES, SHOW, Store
 from ..timing import Timer
-from . import captions, chapters, media, missing, phrases, reading
+from . import captions, chapters, media, missing, phrases, reading, transcriber
 from .config import Settings
 from .db import transaction
-from .jobs import Cancelled, Context, enqueue, settle_episode, take_along
+from .jobs import Cancelled, Context, enqueue, enqueue_task, settle_episode, take_along
 from .locks import detecting
 from .states import ACTIVE, sql
 
@@ -88,8 +88,9 @@ def companions(db: sqlite3.Connection, ep: sqlite3.Row, count: int) -> list[sqli
     return [*after, *before]
 
 
-def _fetch(ctx: Context, settings: Settings, store: Store, paths: Paths, episode_id: int) -> None:
-    """Make sure the episode's audio is downloaded and fingerprinted."""
+def _fetch(ctx: Context, settings: Settings, store: Store, paths: Paths, episode_id: int) -> bool:
+    """Download and fingerprint. Return whether captions have already been considered."""
+    checked = False
     ep = _episode(ctx.db, episode_id)
     original = Path(ep["original_path"]) if ep["original_path"] else None
     if original is None or not original.exists():
@@ -114,6 +115,12 @@ def _fetch(ctx: Context, settings: Settings, store: Store, paths: Paths, episode
         ep = _episode(ctx.db, episode_id)
     fp_path = Path(ep["fingerprint_path"]) if ep["fingerprint_path"] else None
     if fp_path is None or not fp_path.exists():
+        # Gather publisher transcripts before the captions worker can write its own.
+        # Duration is optional for transcription, so it can overlap fingerprinting.
+        if transcriber.ready(settings):
+            chapters.gather(ctx.db, ep, settings.media.transcripts(ep))
+            captions.queue(ctx.db, settings, [episode_id], ctx.job["requested_by"])
+            checked = True
         ctx.step("Fingerprinting", episode_id)
         try:
             with ctx.timer("fingerprint", episode_id) as step:
@@ -124,6 +131,7 @@ def _fetch(ctx: Context, settings: Settings, store: Store, paths: Paths, episode
         fp_path = paths.fingerprint(ep["guid"], store.config)
         fp.save(fp_path)
         store.upsert_episode(ep["guid"], fingerprint_path=str(fp_path), duration=fp.duration)
+    return checked
 
 
 def _new_download(db: sqlite3.Connection, store: Store, episode_id: int, original: Path) -> None:
@@ -250,6 +258,75 @@ def ensure_peaks(db: sqlite3.Connection, settings: Settings, episode_id: int, ti
     return path
 
 
+def update(ctx: Context, settings: Settings) -> None:
+    """Apply saved decisions. Only a rescan needs fingerprints or the detector lock."""
+    episode_id = ctx.job["episode_id"]
+    try:
+        store = Store.on(ctx.db)
+        saved = store.saved_report(episode_id)
+        if ctx.job["kind"] == "render" and saved:
+            report = json.loads(saved)
+        else:
+            ctx.step("Checking known repeats", episode_id)
+            params = MatchParams()
+            with _detecting(ctx), ctx.timer("repeats.rescan", count=1):
+                rescan(store, episode_id, params)
+                report = episode_report(store, episode_id, params, **_cutting(ctx.db, settings, episode_id))
+        _render(ctx, settings, episode_id, report)
+    except BaseException as e:
+        settle_episode(ctx.db, episode_id, None if isinstance(e, Cancelled) else str(e))
+        raise
+
+
+def _plays(db: sqlite3.Connection) -> set[tuple]:
+    """Compare actual matches, including changes from splitting, pruning or retagging."""
+    return {tuple(r) for r in db.execute(
+        "SELECT o.episode_id, o.segment_id, o.start, o.end, s.type FROM occurrences o "
+        "JOIN segments s ON s.id = o.segment_id")}
+
+
+def _updates(ctx: Context, podcast_id: int, group: list[int], before: set[tuple], known: set[int]) -> None:
+    db = ctx.db
+    changed = {r[0] for r in before ^ _plays(db)} - set(group)
+    new = {r[0] for r in db.execute("SELECT id FROM segments")} - known
+    if not changed and not new:
+        return
+    with transaction(db):
+        ready = {r[0] for r in db.execute(
+            f"SELECT id FROM episodes WHERE state IN ('ready', {sql(ACTIVE)}) AND cut_path IS NOT NULL")}
+        enqueue(db, "rescan", sorted(changed & ready), ctx.job["requested_by"], skip_ready=False,
+                payload='{"recut": true}', note="Checking changed repeats")
+        # Episodes outside the comparison set may contain the new audio too.
+        if new:
+            others = {r[0] for r in db.execute("SELECT id FROM episodes WHERE podcast_id = ?", (podcast_id,))}
+            candidates = (ready & others) - changed - set(group)
+            if candidates:
+                enqueue_task(db, "history", None, json.dumps({"episodes": sorted(candidates), "blocks": sorted(new)}))
+
+
+def history(ctx: Context, settings: Settings) -> None:
+    """Check older fingerprints against just the new blocks, without queuing unrelated cuts."""
+    data = json.loads(ctx.job["payload"])
+    store = Store.on(ctx.db).for_blocks(data["blocks"])
+    ctx.step("Checking older episodes")
+    params = MatchParams()
+    for i, episode_id in enumerate(data["episodes"]):
+        ctx.check()
+        ctx.progress(i / len(data["episodes"]))
+        ep = ctx.db.execute("SELECT * FROM episodes WHERE id = ?", (episode_id,)).fetchone()
+        if not ep or not ep["fingerprint_path"] or ep["state"] not in ("ready", *ACTIVE):
+            continue
+        try:
+            fp = load_fingerprint(store, episode_id)
+        except FileNotFoundError:  # cleaned up meanwhile
+            continue
+        if store.scan(fp, params, podcast_id=ep["podcast_id"]):
+            with transaction(ctx.db):
+                if _episode(ctx.db, episode_id)["state"] in ("ready", *ACTIVE):
+                    enqueue(ctx.db, "rescan", [episode_id], None, skip_ready=False,
+                            payload='{"recut": true}', note="A new repeat plays here")
+
+
 def run(ctx: Context, settings: Settings) -> None:
     episode_id = ctx.job["episode_id"]
     params = MatchParams()
@@ -257,7 +334,7 @@ def run(ctx: Context, settings: Settings) -> None:
     paths = Paths(settings.data_dir)
     group = [episode_id]
     try:
-        _fetch(ctx, settings, store, paths, episode_id)
+        pending = [] if _fetch(ctx, settings, store, paths, episode_id) else [episode_id]
         ep = _episode(ctx.db, episode_id)
         learn = not ep["skip_processing"]  # a filter keeps it out: cut it with known repeats, learn nothing from it
         have = ctx.db.execute("SELECT COUNT(*) FROM episodes WHERE podcast_id = ? AND fingerprint_path IS NOT NULL "
@@ -265,7 +342,8 @@ def run(ctx: Context, settings: Settings) -> None:
         extra = companions(ctx.db, ep, COMPARE_WITH - have) if learn else []
         group += take_along(ctx.db, ctx.job["id"], [c["id"] for c in extra], f"Coming along with “{ep['title']}”")
         for other in group[1:]:
-            _fetch(ctx, settings, store, paths, other)
+            if not _fetch(ctx, settings, store, paths, other):
+                pending.append(other)
 
         ctx.step("Finding repeats", episode_id)
         with transaction(ctx.db):
@@ -276,7 +354,10 @@ def run(ctx: Context, settings: Settings) -> None:
             blocks = ctx.db.execute("SELECT COUNT(*) FROM segments").fetchone()[0]
             if learn:
                 skip = {r["id"] for r in ctx.db.execute("SELECT id FROM episodes WHERE skip_processing = 1")}
+                before = _plays(ctx.db)
+                known = set(store.types())
                 added = find_common_blocks(store, group, params, skip=skip, timer=ctx.timer)
+                _updates(ctx, ep["podcast_id"], group, before, known)
             else:
                 with ctx.timer("repeats.rescan", count=1):
                     rescan(store, episode_id, params, heard=True)
@@ -293,15 +374,8 @@ def run(ctx: Context, settings: Settings) -> None:
             ensure_peaks(ctx.db, settings, ep_id, ctx.timer)
             with transaction(ctx.db):
                 ctx.db.execute("UPDATE episodes SET state = 'ready', state_note = NULL WHERE id = ?", (ep_id,))
-        captions.queue(ctx.db, settings, group, ctx.job["requested_by"])
+        captions.queue(ctx.db, settings, pending, ctx.job["requested_by"])
         reading.queue(ctx.db, settings, group, ctx.job["requested_by"])
-        recut = json.loads(ctx.job["payload"] or "{}").get("recut")
-        if added and not recut:  # new repeats may play in the show's other ready episodes; cut those again
-            others = [r["id"] for r in ctx.db.execute(  # (a re-cut never sets off more re-cuts)
-                f"SELECT id FROM episodes WHERE podcast_id = ? AND state = 'ready' AND id NOT IN "
-                f"({', '.join('?' * len(group))})", (ep["podcast_id"], *group))]
-            enqueue(ctx.db, "process", others, ctx.job["requested_by"], skip_ready=False,
-                    payload=json.dumps({"recut": True}), note="Waiting to be cut again: new repeats were found")
     except BaseException as e:
         failed = None if isinstance(e, Cancelled) else str(e)
         for other in group[1:]:  # companions were never asked for; they go back to rest quietly
@@ -346,7 +420,7 @@ def run_unlearn(ctx: Context, settings: Settings) -> None:
     ready = [r["id"] for r in ctx.db.execute(
         f"SELECT id FROM episodes WHERE state = 'ready' AND id IN ({', '.join('?' * len(touched))})",
         tuple(touched))] if touched else []
-    enqueue(ctx.db, "process", ready, ctx.job["requested_by"], skip_ready=False,
+    enqueue(ctx.db, "rescan", ready, ctx.job["requested_by"], skip_ready=False,
             payload=json.dumps({"recut": True}), note="Waiting to be cut again: a filter changed what repeats")
 
 
@@ -527,7 +601,7 @@ def run_edit(ctx: Context, settings: Settings) -> None:
         ready = [r["id"] for r in ctx.db.execute(
             f"SELECT id FROM episodes WHERE state = 'ready' AND id IN ({', '.join('?' * len(others))})",
             tuple(others))] if others else []
-        enqueue(ctx.db, "process", ready, ctx.job["requested_by"], skip_ready=False,
+        enqueue(ctx.db, "rescan", ready, ctx.job["requested_by"], skip_ready=False,
                 note="Waiting to be cut again after a change")
     except BaseException as e:
         settle_episode(ctx.db, episode_id, None if isinstance(e, Cancelled) else str(e))

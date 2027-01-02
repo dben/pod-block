@@ -409,7 +409,7 @@ def test_a_section_saved_as_a_block_is_found_in_other_episodes(env, tmp_path):
     assert new["type"] == "outro" and new["type_manual"] == 1
     assert episode(env, "ep-4")["state"] == "ready"
     # the show's other ready episodes were checked again; they don't have it, so their cut files stay
-    assert env.db.execute("SELECT COUNT(*) FROM jobs WHERE kind = 'process' AND state = 'done'").fetchone()[0] == 4
+    assert env.db.execute("SELECT COUNT(*) FROM jobs WHERE kind = 'rescan' AND state = 'done'").fetchone()[0] == 3
 
 
 def test_edits_that_make_no_sense_are_refused(env):
@@ -1018,14 +1018,25 @@ def test_a_wider_gap_joins_the_jingle_and_the_ad(env):
     assert episode(env, "ep-3")["cut_duration"] == pytest.approx(total - (JINGLE + FILLER + AD), abs=3)
 
 
-def test_new_repeats_recut_the_shows_other_ready_episodes(env, monkeypatch):
+def test_new_repeats_only_update_episodes_where_they_play(env, monkeypatch):
     processed(env)
+    target = env.ids["ep-3"]
+    calls = []
+
+    def discover(store, group, *args, **kwargs):
+        calls.append(group)
+        # Only episode 3 has this stretch of show audio. It was outside the comparison set.
+        fp = processing.load_fingerprint(store, target)
+        store.add_segment(fp.slice(20, 35), target, 20, 35)
+        return 1
+
+    monkeypatch.setattr(processing, "find_common_blocks", discover)
     jobs.enqueue(env.db, "process", [env.ids["ep-1"]], None)
-    monkeypatch.setattr(processing, "find_common_blocks", lambda *a, **k: 1)  # as if it found one new block
     worker.run_queue(env.settings)
-    recut = [r["episode_id"] for r in env.db.execute(
-        "SELECT episode_id FROM jobs WHERE kind = 'process' AND state = 'done' ORDER BY id")][2:]
-    assert sorted(recut) == sorted(env.ids[g] for g in ("ep-2", "ep-3", "ep-4", "ep-5"))
+    assert calls == [[env.ids["ep-1"]]]
+    assert [tuple(r) for r in env.db.execute("SELECT episode_id, state FROM jobs WHERE kind = 'rescan'")] == [
+        (target, "done")]
+    assert env.db.execute("SELECT state FROM jobs WHERE kind = 'history'").fetchone()[0] == "done"
 
 
 def test_time_cut_is_shown(env):

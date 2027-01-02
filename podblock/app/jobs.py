@@ -48,6 +48,11 @@ def enqueue(db: sqlite3.Connection, kind: str, episode_ids: list[int], user_id: 
         found = {r["id"]: r for r in rows}
         for ep_id in ids:
             r = found.get(ep_id)
+            # A rescan also renders. Upgrade a pending render in place so a
+            # later transcript check cannot lose its report refresh.
+            if r and r["waiting"] and kind == "rescan":
+                db.execute("UPDATE jobs SET kind = 'rescan' WHERE episode_id = ? AND state = 'queued' "
+                           "AND kind = 'render'", (ep_id,))
             if r is None or r["waiting"] or (skip_ready and (r["held"] or r["state"] in (*ACTIVE, READY))):
                 continue
             db.execute("INSERT INTO jobs (kind, episode_id, requested_by, created_at, payload) VALUES (?, ?, ?, ?, ?)",
@@ -108,7 +113,8 @@ def claim(db: sqlite3.Connection, kinds: tuple[str, ...] | None = None, besides:
                       progress = NULL, error = NULL
                WHERE id = (SELECT j.id FROM jobs j LEFT JOIN episodes e ON e.id = j.episode_id
                            WHERE j.state = 'queued' AND (e.id IS NULL OR NOT {HELD}){which}
-                           ORDER BY CASE WHEN j.kind = 'process' AND e.processed_at IS NOT NULL
+                           ORDER BY CASE WHEN j.kind = 'history' THEN 2
+                                         WHEN j.kind IN ('process', 'rescan') AND e.processed_at IS NOT NULL
                                          AND e.ads_hold_until IS NULL AND j.payload IS NOT NULL
                                          THEN 1 ELSE 0 END, j.id LIMIT 1)
                  AND state = 'queued'

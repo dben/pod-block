@@ -49,7 +49,8 @@ STEPS = {
     "captions.transcribe": ("Transcribe", None),
     "read": ("Ask the model", "tokens"),
 }
-KINDS = {"process": "Download and cut", "recut": "Cut again", "edit": "Edits", "unlearn": "Forget filtered",
+KINDS = {"render": "Update cut", "rescan": "Check known repeats", "history": "Check older episodes",
+         "process": "Download and cut", "recut": "Cut again", "edit": "Edits", "unlearn": "Forget filtered",
          "captions": "Captions", "ads": "Ads by reading"}
 
 

@@ -88,3 +88,13 @@ def test_first_download_precedes_background_recut(path):
     assert jobs.claim(db)["episode_id"] == 2
     assert jobs.claim(db)["episode_id"] == 1
     db.close()
+
+
+def test_rescan_subsumes_a_pending_render(path):
+    db = connect(path)
+    jobs.enqueue(db, "render", [1], None, skip_ready=False)
+    jobs.enqueue(db, "rescan", [1], None, skip_ready=False)
+    jobs.enqueue(db, "render", [1], None, skip_ready=False)
+    assert jobs.claim(db)["kind"] == "rescan"
+    assert db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 1
+    db.close()

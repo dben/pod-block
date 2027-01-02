@@ -150,7 +150,7 @@ def _cut_again(db: sqlite3.Connection, episode_id: int, user_id: int | None) -> 
     being worked on is queued too: that job may have looked for finds before these were saved."""
     ep = _episode(db, episode_id)
     if reading.for_episode(db, ep) != reading.saved(ep) and ep["state"] in (READY, *ACTIVE):
-        enqueue(db, "process", [episode_id], user_id, skip_ready=False, payload=json.dumps({"recut": True}),
+        enqueue(db, "render", [episode_id], user_id, skip_ready=False, payload=json.dumps({"recut": True}),
                 note="Waiting to be cut again: ads were found by reading")
         return  # cutting it ends the hold (processing.py)
     with transaction(db):
