@@ -77,3 +77,14 @@ def test_two_jobs_for_one_episode_never_run_at_once(path):
     assert jobs.claim(two)["episode_id"] == 1
     one.close()
     two.close()
+
+
+def test_first_download_precedes_background_recut(path):
+    db = connect(path)
+    db.execute("UPDATE episodes SET processed_at = 1 WHERE id = 1")
+    db.commit()
+    jobs.enqueue(db, "process", [1], None, skip_ready=False, payload='{"recut": true}')
+    jobs.enqueue(db, "process", [2], None)
+    assert jobs.claim(db)["episode_id"] == 2
+    assert jobs.claim(db)["episode_id"] == 1
+    db.close()

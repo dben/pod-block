@@ -190,7 +190,7 @@ def due(db: sqlite3.Connection, settings: Settings, now: float | None = None) ->
         if job is not None and job["state"] == CANCELLED and ep["ads_next_at"] is None:
             stop(db, ep["id"])
         elif missing.heard(ep):
-            queued += reading.queue(db, settings, [ep["id"]], None)
+            queued += reading.queue(db, settings, [ep["id"]], None, now=now)
         elif later(db, ep, "it has no captions to read") is not None:  # each time they're asked for counts as a try
             queued += captions.queue(db, settings, [ep["id"]], None)
     return queued
