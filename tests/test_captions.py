@@ -160,7 +160,7 @@ def test_captions_keep_each_words_time_and_an_intro_phrase_heard_cuts_again(db, 
     assert phrases.for_episode(db, episode(db)) == [
         {"type": "intro", "start": 0.0, "end": 3.05, "phrase": "You will hear AGAIN"}]
     queued = db.execute("SELECT kind, episode_id, payload FROM jobs WHERE state = 'queued'").fetchall()
-    assert [tuple(r) for r in queued] == [("process", 1, '{"recut": true}')]
+    assert [tuple(r) for r in queued] == [("render", 1, '{"recut": true}')]
     assert episode(db)["state_note"] == "Waiting to be cut again: an intro or outro phrase was heard"
 
 
@@ -206,7 +206,7 @@ def test_a_checked_feed_transcript_is_kept_to_check_and_the_captions_served(db, 
     assert "The feed" not in chapters.captions(episode(db))
     assert phrases.words(episode(db))[0] == (1.0, 1.3, "an")
     queued = db.execute("SELECT kind, episode_id, payload FROM jobs WHERE state = 'queued'").fetchall()
-    assert [tuple(r) for r in queued] == [("process", 1, '{"recut": true}')]
+    assert [tuple(r) for r in queued] == [("rescan", 1, '{"recut": true}')]
     assert captions.queue(db, setup, [1], None) == []  # checked once
 
     db.execute("UPDATE podcasts SET transcript_check = 0")
