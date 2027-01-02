@@ -23,7 +23,7 @@ from ..breaks import MAX_BREAK_SEC
 from ..feed import download
 from ..fingerprint import fingerprint_file
 from ..matcher import MatchParams
-from ..pipeline import Paths, episode_report, find_common_blocks, load_fingerprint, rescan
+from ..pipeline import FingerprintCache, Paths, episode_report, find_common_blocks, load_fingerprint, rescan
 from ..store import BUMPER, BUMPER_IN, BUMPER_OUT, IGNORED, INTRO, KEPT, OUTRO, PODCAST_TYPES, SHOW, Store
 from ..timing import Timer
 from . import captions, chapters, media, missing, phrases, reading
@@ -88,7 +88,8 @@ def companions(db: sqlite3.Connection, ep: sqlite3.Row, count: int) -> list[sqli
     return [*after, *before]
 
 
-def _fetch(ctx: Context, settings: Settings, store: Store, paths: Paths, episode_id: int) -> None:
+def _fetch(ctx: Context, settings: Settings, store: Store, paths: Paths, episode_id: int,
+           cache: FingerprintCache) -> None:
     """Make sure the episode's audio is downloaded and fingerprinted."""
     ep = _episode(ctx.db, episode_id)
     original = Path(ep["original_path"]) if ep["original_path"] else None
@@ -123,6 +124,7 @@ def _fetch(ctx: Context, settings: Settings, store: Store, paths: Paths, episode
             raise ProcessError(f"couldn't read the audio ({e})") from None
         fp_path = paths.fingerprint(ep["guid"], store.config)
         fp.save(fp_path)
+        cache.put(episode_id, fp)
         store.upsert_episode(ep["guid"], fingerprint_path=str(fp_path), duration=fp.duration)
 
 
@@ -255,9 +257,10 @@ def run(ctx: Context, settings: Settings) -> None:
     params = MatchParams()
     store = Store.on(ctx.db)
     paths = Paths(settings.data_dir)
+    cache = FingerprintCache(store)
     group = [episode_id]
     try:
-        _fetch(ctx, settings, store, paths, episode_id)
+        _fetch(ctx, settings, store, paths, episode_id, cache)
         ep = _episode(ctx.db, episode_id)
         learn = not ep["skip_processing"]  # a filter keeps it out: cut it with known repeats, learn nothing from it
         have = ctx.db.execute("SELECT COUNT(*) FROM episodes WHERE podcast_id = ? AND fingerprint_path IS NOT NULL "
@@ -265,7 +268,7 @@ def run(ctx: Context, settings: Settings) -> None:
         extra = companions(ctx.db, ep, COMPARE_WITH - have) if learn else []
         group += take_along(ctx.db, ctx.job["id"], [c["id"] for c in extra], f"Coming along with “{ep['title']}”")
         for other in group[1:]:
-            _fetch(ctx, settings, store, paths, other)
+            _fetch(ctx, settings, store, paths, other, cache)
 
         ctx.step("Finding repeats", episode_id)
         with transaction(ctx.db):
@@ -276,16 +279,18 @@ def run(ctx: Context, settings: Settings) -> None:
             blocks = ctx.db.execute("SELECT COUNT(*) FROM segments").fetchone()[0]
             if learn:
                 skip = {r["id"] for r in ctx.db.execute("SELECT id FROM episodes WHERE skip_processing = 1")}
-                added = find_common_blocks(store, group, params, skip=skip, timer=ctx.timer)
+                added = find_common_blocks(store, group, params, skip=skip, timer=ctx.timer, cache=cache)
             else:
                 with ctx.timer("repeats.rescan", count=1):
-                    rescan(store, episode_id, params, heard=True)
+                    rescan(store, episode_id, params, cache.load(episode_id), heard=True)
                 added = 0
             with ctx.timer("repeats.reports", count=len(group)):
-                reports = {ep_id: episode_report(store, ep_id, params, **_cutting(ctx.db, settings, ep_id))
+                reports = {ep_id: episode_report(store, ep_id, params, fp=cache.load(ep_id),
+                                                 **_cutting(ctx.db, settings, ep_id))
                            for ep_id in group}
             step["audio"] = sum(_episode(ctx.db, ep_id)["duration"] or 0 for ep_id in group) or None
             step["detail"] = {"blocks": blocks, "added": added, "learn": learn}
+        del cache
         for ep_id in group:
             _render(ctx, settings, ep_id, reports[ep_id])
         for ep_id in group:
@@ -477,7 +482,7 @@ def run_edit(ctx: Context, settings: Settings) -> None:
                     local.add(block)
         touched = _playing(ctx.db, everywhere) | _playing(ctx.db, local, podcast)
         with _detecting(ctx), ctx.timer("repeats", count=1):
-            fp = load_fingerprint(store, episode_id) if any(a["as_block"] for a in changes["add"]) else None
+            fp = load_fingerprint(store, episode_id)
             with ctx.timer("repeats.edit"), transaction(ctx.db):  # the changes land together, or not at all
                 for t in changes["types"]:
                     for block in t["blocks"] + t["bumpers"]:
@@ -515,9 +520,9 @@ def run_edit(ctx: Context, settings: Settings) -> None:
                     ctx.db.execute("UPDATE episodes SET ads_kept = ? WHERE id = ?",
                                    (json.dumps([list(k) for k in spans]), episode_id))
             with ctx.timer("repeats.rescan", count=1):
-                rescan(store, episode_id, params, heard=True)
+                rescan(store, episode_id, params, fp, heard=True)
             with ctx.timer("repeats.reports", count=1):
-                report = episode_report(store, episode_id, params, **_cutting(ctx.db, settings, episode_id))
+                report = episode_report(store, episode_id, params, fp=fp, **_cutting(ctx.db, settings, episode_id))
         _render(ctx, settings, episode_id, report)
         others = touched - {episode_id}
         if any(a["as_block"] for a in changes["add"]):  # a new block may well play in the show's other episodes

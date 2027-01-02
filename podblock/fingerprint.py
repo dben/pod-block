@@ -236,17 +236,15 @@ def landmark_hashes(t: np.ndarray, f: np.ndarray, band: int = 0) -> tuple[np.nda
     for k in range(1, PAIR_LOOKAHEAD + 1):
         if k >= n:
             break
-        i = np.arange(n - k)
-        j = i + k
-        dt = t[j] - t[i]
-        df = f[j] - f[i]
-        ok = (dt >= 1) & (dt <= TARGET_MAX_DT) & (np.abs(df) <= TARGET_MAX_DF) & (taken[i] < FAN_OUT)
+        dt = t[k:] - t[:-k]
+        df = f[k:] - f[:-k]
+        ok = (dt >= 1) & (dt <= TARGET_MAX_DT) & (np.abs(df) <= TARGET_MAX_DF) & (taken[:-k] < FAN_OUT)
         if not ok.any():
             # peaks are sorted by time, so once every gap is too wide we are done
             if (dt > TARGET_MAX_DT).all():
                 break
             continue
-        i_ok = i[ok]
+        i_ok = np.flatnonzero(ok)
         taken[i_ok] += 1
         h = ((np.uint32(band) << 23) | (f[i_ok].astype(np.uint32) << 14)
              | ((df[ok] + 128).astype(np.uint32) << 6) | dt[ok].astype(np.uint32))

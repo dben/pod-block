@@ -6,7 +6,7 @@ import hashlib
 import json
 import logging
 import time
-from collections import Counter
+from collections import Counter, OrderedDict
 from dataclasses import dataclass
 from datetime import datetime
 from itertools import pairwise
@@ -129,9 +129,34 @@ def load_fingerprint(store: Store, episode_id: int) -> Fingerprint:
     return Fingerprint.load(Path(store.episode(episode_id)["fingerprint_path"]))
 
 
-def episode_loudness(store: Store, episode_id: int) -> np.ndarray | None:
+class FingerprintCache:
+    """Job-local LRU. A fresh download in a later job may replace the same episode's audio."""
+
+    def __init__(self, store: Store, capacity: int = 8):
+        self.store = store
+        if capacity < 1:
+            raise ValueError("fingerprint cache capacity must be positive")
+        self.capacity = capacity
+        self.reads = 0
+        self._items: OrderedDict[int, Fingerprint] = OrderedDict()
+
+    def put(self, episode_id: int, fp: Fingerprint) -> None:
+        self._items[episode_id] = fp
+        self._items.move_to_end(episode_id)
+        if len(self._items) > self.capacity:
+            self._items.popitem(last=False)
+
+    def load(self, episode_id: int) -> Fingerprint:
+        if episode_id not in self._items:
+            self.put(episode_id, load_fingerprint(self.store, episode_id))
+            self.reads += 1
+        self._items.move_to_end(episode_id)
+        return self._items[episode_id]
+
+
+def episode_loudness(store: Store, episode_id: int, fp: Fingerprint | None = None) -> np.ndarray | None:
     """The episode's loudness curve: from its fingerprint, else from its audio."""
-    fp = load_fingerprint(store, episode_id)
+    fp = fp or load_fingerprint(store, episode_id)
     if fp.loudness is not None:
         return fp.loudness
     audio = store.episode(episode_id)["audio_path"]
@@ -142,18 +167,19 @@ def episode_loudness(store: Store, episode_id: int) -> np.ndarray | None:
 
 def episode_report(store: Store, episode_id: int, params: MatchParams, fill_gaps: float = 0.0,
                    outro_bed: bool | None = None, min_section: float = MIN_SECTION_SEC,
-                   max_break: float = MAX_BREAK_SEC, spoken: list[tuple[float, float]] = ()) -> dict:
+                   max_break: float = MAX_BREAK_SEC, spoken: list[tuple[float, float]] = (),
+                   fp: Fingerprint | None = None) -> dict:
     """List a stored episode's repeated sections and save that as its report.
 
     `outro_bed` looks for a music-bed outro (True) or not (False); None
     leaves it to the podcast's setting.
     """
     ep = store.episode(episode_id)
-    matches = store.scan(load_fingerprint(store, episode_id), params, podcast_id=ep["podcast_id"], heard=True,
-                         ignored=True)
+    fp = fp or load_fingerprint(store, episode_id)
+    matches = store.scan(fp, params, podcast_id=ep["podcast_id"], heard=True, ignored=True)
     pod = store.podcast(ep["podcast_id"])
     wanted = outro_bed if outro_bed is not None else bool(pod and pod["outro_bed"])
-    loudness = episode_loudness(store, episode_id) if wanted else None
+    loudness = episode_loudness(store, episode_id, fp) if wanted else None
     bed = music_bed_outro(loudness) if loudness is not None else None
     types = store.types(ep["podcast_id"])
     sections = build_sections(matches, types, ep["duration"], fill_gaps=fill_gaps, outro_bed_start=bed,
@@ -215,7 +241,7 @@ def comparison_set(store: Store, episode_id: int, same: int = COMPARE_SAME, othe
 def find_common_blocks(store: Store, episode_ids: list[int], params: MatchParams,
                        same: int = COMPARE_SAME, other: int = COMPARE_OTHER,
                        only_among_given: bool = False, skip: frozenset[int] | set[int] = frozenset(),
-                       timer: Timer | None = None) -> int:
+                       timer: Timer | None = None, cache: FingerprintCache | None = None) -> int:
     """Compare each episode with its comparison set and store new common blocks.
 
     Each given episode is also compared with itself, for ads it plays more
@@ -224,12 +250,8 @@ def find_common_blocks(store: Store, episode_ids: list[int], params: MatchParams
     each other; episodes in `skip` are never compared with. `timer` is told how long each step takes, as `repeats.*`.
     """
     timer = timer or Timer()
-    fps: dict[int, Fingerprint] = {}
-
-    def load(ep_id: int) -> Fingerprint:
-        if ep_id not in fps:
-            fps[ep_id] = load_fingerprint(store, ep_id)
-        return fps[ep_id]
+    cache = cache or FingerprintCache(store)
+    load = cache.load
 
     targets = set(episode_ids)
     pairs = {(ep_id, ep_id) for ep_id in episode_ids}  # each episode against itself: ads it plays twice
@@ -240,37 +262,36 @@ def find_common_blocks(store: Store, episode_ids: list[int], params: MatchParams
     cross = sum(a != b for a, b in pairs)
 
     todo = [pair for pair in sorted(pairs) if not store.was_compared(*pair)]
-    with timer("repeats.load", count=0) as step:  # the rest are loaded as rescans need them
-        for ep_id in sorted({e for pair in todo for e in pair}):
-            load(ep_id)
-            step["count"] += 1
     candidates: list[tuple[int, float, float, int]] = []  # (episode, start, end, hits)
-    with timer("repeats.compare", count=len(todo)) as step:
-        for a_id, b_id in todo:
-            fa, fb = load(a_id), load(b_id)
-            if a_id == b_id:
-                runs = self_runs(fa.hashes, fa.times, params)
-                log.info("episode %d: %d blocks played twice", a_id, len(runs))
-            else:
-                runs = common_runs(fa.hashes, fa.times, fb.hashes, fb.times, params)
-                log.info("episodes %d vs %d: %d shared blocks", a_id, b_id, len(runs))
-            for r in runs:
-                candidates.append((a_id, frames_to_seconds(r.a_start), frames_to_seconds(r.a_end), r.hits))
-            store.mark_compared(a_id, b_id)
-        step["detail"] = {"pairs": cross, "self": len(pairs) - cross, "candidates": len(candidates)}
+    load_time = compare_time = 0.0
+    previous_reads = cache.reads
+    for a_id, b_id in todo:
+        start = time.perf_counter()
+        fa = load(a_id)
+        fb = load(b_id)
+        loaded = time.perf_counter()
+        load_time += loaded - start
+        if a_id == b_id:
+            runs = self_runs(fa.hashes, fa.times, params)
+            log.info("episode %d: %d blocks played twice", a_id, len(runs))
+        else:
+            runs = common_runs(fa.hashes, fa.times, fb.hashes, fb.times, params)
+            log.info("episodes %d vs %d: %d shared blocks", a_id, b_id, len(runs))
+        for r in runs:
+            candidates.append((a_id, frames_to_seconds(r.a_start), frames_to_seconds(r.a_end), r.hits))
+        compare_time += time.perf_counter() - loaded
+    timer.add("repeats.load", load_time, count=cache.reads - previous_reads)
+    timer.add("repeats.compare", compare_time, count=len(todo),
+              detail={"pairs": cross, "self": len(pairs) - cross, "candidates": len(candidates)})
 
     # Longest first, so a long shared block is stored whole and the shorter
     # pieces of it found in other pairs are recognised as already known.
-    added = 0
     with timer("repeats.add") as step:
-        for ep_id, start, end, _ in sorted(candidates, key=lambda c: c[1] - c[2]):
-            piece = load(ep_id).slice(start, end)
-            for gap_start, gap_end in store.uncovered(piece, params):
-                if gap_end - gap_start < params.min_length_sec:
-                    continue
-                store.add_segment(piece.slice(gap_start, gap_end), ep_id,
-                                  start + gap_start, start + gap_end)
-                added += 1
+        added = _add_candidates(store, cache, params, candidates) if candidates else 0
+        # A failed lazy read must not mark unfinished comparisons as learned.
+        if todo:
+            with transaction(store.db):
+                store.db.executemany("INSERT OR IGNORE INTO compared_pairs VALUES (?, ?)", todo)
         step["count"] = added
 
     # New blocks may also play in the episodes compared against.
@@ -289,6 +310,21 @@ def find_common_blocks(store: Store, episode_ids: list[int], params: MatchParams
     return added
 
 
+def _add_candidates(store: Store, cache: FingerprintCache, params: MatchParams,
+                    candidates: list[tuple[int, float, float, int]]) -> int:
+    """Keep the discovery index only until the last candidate has been checked."""
+    discovery = store.discovery()
+    added = 0
+    for ep_id, start, end, _ in sorted(candidates, key=lambda c: c[1] - c[2]):
+        piece = cache.load(ep_id).slice(start, end)
+        for gap_start, gap_end in discovery.uncovered(piece, params):
+            if gap_end - gap_start < params.min_length_sec:
+                continue
+            discovery.add(piece.slice(gap_start, gap_end), ep_id, start + gap_start, start + gap_end)
+            added += 1
+    return added
+
+
 def retag_bumpers(store: Store) -> None:
     tags = classify_bumpers(store)
     store.set_auto_types(tags.kinds, tags.confirmed)
@@ -301,12 +337,11 @@ def drop_nested_blocks(store: Store, share: float = 0.8) -> int:
     found in another pair; they add nothing but clutter. Blocks are judged
     shortest first, so dropping one never changes the verdict on another.
     """
-    summary = store.segment_summary()
-    lengths = {r["id"]: r["duration"] for r in summary}
+    summary = store.segments()
+    lengths = {r["id"]: r["source_end"] - r["source_start"] for r in summary}
     by_hand = {r["id"] for r in summary if r["type_manual"]}
     inside, total = Counter(), Counter()
-    for ep_id in store.episodes_with_occurrences():
-        matches = sorted(store.occurrences_for_episode(ep_id), key=lambda m: m.start)
+    for _, matches in store.matches_by_episode():
         for m in matches:
             total[m.segment_id] += 1
             need = 0.5 * (m.end - m.start)
@@ -326,9 +361,10 @@ def drop_nested_blocks(store: Store, share: float = 0.8) -> int:
 
 def prune_short_blocks(store: Store, min_occurrences: int = SHORT_MIN_OCCURRENCES) -> int:
     """Drop short blocks seen too rarely to trust; a pair of 2 s clips can match by chance."""
-    weak = [r["id"] for r in store.segment_summary()
-            if r["duration"] < SHORT_BLOCK_SEC and r["occurrences"] < min_occurrences
-            and not r["type_manual"]]
+    weak = [r[0] for r in store.db.execute(
+        "SELECT s.id FROM segments s LEFT JOIN occurrences o ON o.segment_id = s.id "
+        "WHERE s.source_end - s.source_start < ? AND NOT s.type_manual "
+        "GROUP BY s.id HAVING COUNT(o.id) < ?", (SHORT_BLOCK_SEC, min_occurrences))]
     for seg_id in weak:
         store.delete_segment(seg_id)
     return len(weak)
@@ -346,9 +382,8 @@ def split_segments(store: Store, min_length: float = MatchParams.min_length_sec)
     Returns how many blocks were split.
     """
     split = 0
-    for seg in store.segments():
+    for seg, occurrences in store.split_candidates(2 * SHORT_BLOCK_SEC):
         length = seg["source_end"] - seg["source_start"]
-        occurrences = store.occurrences_for_segment(seg["id"])
         edges = []
         for start, end in _joined_spans(occurrences):
             edges += [start, end]
