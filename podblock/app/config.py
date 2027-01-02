@@ -48,7 +48,7 @@ class Settings:
     whisper_url: str | None = None  # the transcription service (whisper/); when set, downloads get captions
     llm: str | None = None  # the language model that reads captions for ads (reading.py): one of BACKENDS, or none
     llm_model: str | None = None  # its name; Codex has one of its own, and ChatGPT's is picked on the Account page
-    llm_effort: str | None = None  # how hard Codex's or ChatGPT's model thinks
+    llm_effort: str | None = None  # how hard it thinks; ChatGPT's is picked on the Account page too
     llm_url: str | None = None  # an endpoint's address
     llm_key: str | None = field(default=None, repr=False)
 

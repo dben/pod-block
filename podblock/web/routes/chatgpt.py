@@ -74,12 +74,17 @@ def finish(request: Request, address: str = Form("", max_length=8000), user=Depe
 
 
 @router.post("/chatgpt/model")
-def model(request: Request, model: str = Form(""), user=Depends(admin_user)) -> Response:
+def model(request: Request, model: str = Form(""), effort: str = Form(""), user=Depends(admin_user)) -> Response:
+    """Which model to ask, and how hard it should think. Either can be left out, as one the environment sets is."""
     _check(request)
-    if chatgpt.choose(request.app.state.settings.data_dir, model):
-        flash(request, "Saved.")
+    settings = request.app.state.settings
+    if not chatgpt.choose(settings.data_dir, model, effort):
+        flash(request, "Your ChatGPT account doesn't have that model or reasoning level.", "error")
+    elif effort and (used := chatgpt.status(settings.data_dir, settings.llm_model)["effort"]) != effort:
+        flash(request, f"Saved. This model doesn't have {chatgpt.EFFORTS[effort]} reasoning, so it uses "
+                       f"{chatgpt.EFFORTS[used]}.")
     else:
-        flash(request, "Your ChatGPT account doesn't have that model.", "error")
+        flash(request, "Saved.")
     return RedirectResponse(CARD, status_code=303)
 
 
@@ -99,5 +104,7 @@ def card(request: Request, user: sqlite3.Row) -> dict | None:
     settings = request.app.state.settings
     if not user["is_admin"] or settings.llm != "chatgpt":
         return None
-    return {**chatgpt.status(settings.data_dir), "here": here(request), "elsewhere": chatgpt.ELSEWHERE,
-            "usage": chatgpt.USAGE, "fixed": settings.llm_model, "transcriber": bool(settings.whisper_url)}
+    return {**chatgpt.status(settings.data_dir, settings.llm_model), "here": here(request),
+            "elsewhere": chatgpt.ELSEWHERE, "usage": chatgpt.USAGE, "fixed": settings.llm_model,
+            "fixed_effort": settings.llm_effort, "effort_names": chatgpt.EFFORTS,
+            "transcriber": bool(settings.whisper_url)}

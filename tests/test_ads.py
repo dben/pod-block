@@ -177,6 +177,7 @@ def test_an_endpoint_is_asked_for_json_and_says_its_usage(monkeypatch):
     monkeypatch.setenv("PODBLOCK_LLM_URL", "http://llm.test/v1/")
     monkeypatch.setenv("PODBLOCK_LLM_MODEL", "some-model")
     monkeypatch.setenv("PODBLOCK_LLM_KEY", "secret")
+    monkeypatch.delenv("PODBLOCK_LLM_EFFORT", raising=False)
 
     model = llm.backend("endpoint")
     found = model.ask("Do this.", "the words", ads.SCHEMA)
@@ -186,6 +187,11 @@ def test_an_endpoint_is_asked_for_json_and_says_its_usage(monkeypatch):
     assert sent["headers"] == {"Authorization": "Bearer secret"} and "secret" not in model.name
     assert [m["role"] for m in sent["json"]["messages"]] == ["system", "user"]
     assert sent["json"]["response_format"]["json_schema"]["schema"] == ads.SCHEMA
+    assert "reasoning_effort" not in sent["json"]  # not every server knows it
+
+    model = llm.backend("endpoint", effort="high")
+    model.ask("Do this.", "the words", ads.SCHEMA)
+    assert sent["json"]["reasoning_effort"] == "high" and model.name.endswith("some-model high")
 
 
 def test_an_endpoint_failing_says_why(monkeypatch):

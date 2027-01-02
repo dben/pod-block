@@ -151,8 +151,9 @@ def test_signing_in_registers_once_and_keeps_the_tokens_in_a_file_of_its_own(ope
     assert PLAN in first["scope"] and first["resource"] == chatgpt.API
     found = chatgpt.status(tmp_path)
     assert found == {"signed_in": True, "ended": False, "email": "user-1@example.com", "model": LUNA,
-                     "models": [{"slug": "big", "name": "Big"}, {"slug": LUNA, "name": "Luna"}],
-                     "problem": None}
+                     "models": [{"slug": "big", "name": "Big", "efforts": []},
+                                {"slug": LUNA, "name": "Luna", "efforts": []}],
+                     "efforts": ["low", "medium", "high"], "effort": "low", "problem": None}
     assert chatgpt.access_token(tmp_path) == "access-1"
     if os.name == "posix":
         assert stat.S_IMODE((tmp_path / "chatgpt.json").stat().st_mode) == 0o600
@@ -179,6 +180,31 @@ def test_the_newest_light_model_is_picked_until_another_is(openai, tmp_path):
     openai.models = [{"slug": "other", "visibility": "list"}, {"slug": "another", "visibility": "list"}]
     sign_in(openai, tmp_path)
     assert chatgpt.status(tmp_path)["model"] == "other"  # no light one, nor the one picked
+
+
+def levels(*efforts):
+    return [{"effort": e, "description": "x"} for e in efforts]
+
+
+def test_how_hard_to_think_is_one_of_the_levels_the_model_has(openai, tmp_path):
+    openai.models[0]["supported_reasoning_levels"] = levels("xhigh", "high", "medium", "ultra")  # ultra isn't ours
+    sign_in(openai, tmp_path)
+
+    def used(model=None):
+        found = chatgpt.status(tmp_path, model)
+        return found["efforts"], found["effort"]
+
+    assert used() == (["low", "medium", "high"], "low")  # Luna doesn't say
+    assert used("big") == (["medium", "high", "xhigh"], "medium")  # no low
+    assert used("unlisted") == (["low", "medium", "high"], "low")
+
+    assert chatgpt.choose(tmp_path, "big", "xhigh") and llm.ChatGPT(tmp_path).name == "chatgpt big xhigh"
+    assert llm.ChatGPT(tmp_path, effort="high").name == "chatgpt big high"
+    assert chatgpt.choose(tmp_path, LUNA) and used()[1] == "low"  # which hasn't the one picked
+    assert chatgpt.choose(tmp_path, effort="high") and llm.ChatGPT(tmp_path).name == f"chatgpt {LUNA} high"
+    assert not chatgpt.choose(tmp_path, "big", "ultra") and chatgpt.status(tmp_path)["model"] == LUNA
+    sign_in(openai, tmp_path)
+    assert used()[1] == "high"  # signing in again leaves it be
 
 
 def test_another_account_has_to_be_asked_for(openai, tmp_path):
@@ -385,6 +411,36 @@ def test_signing_in_from_another_computer_takes_the_address_pasted(openai, site)
     assert chatgpt.status(site.settings.data_dir)["model"] == "big"
     admin.post("/chatgpt/sign-out")
     assert "Continue with ChatGPT" in admin.get("/account").text
+
+
+def test_the_reasoning_level_is_picked_on_the_account_page(openai, site):
+    openai.models[0]["supported_reasoning_levels"] = levels("low", "xhigh")
+    sign_in(openai, site.settings.data_dir)
+    admin = site.client()
+    page = admin.get("/account").text
+    assert '<option value="low" selected>Low' in page and '<option value="high" >High' in page
+
+    admin.post("/chatgpt/model", data={"model": LUNA, "effort": "high"})
+    assert '<option value="high" selected>High' in admin.get("/account").text
+    admin.post("/chatgpt/model", data={"model": "big", "effort": "high"})
+    page = admin.get("/account").text
+    assert "have High reasoning, so it uses Low." in page and '<option value="low" selected>' in page
+    assert '<option value="xhigh" >Extra high' in page and 'value="medium"' not in page
+    admin.post("/chatgpt/model", data={"model": LUNA, "effort": "silly"})
+    assert "that model or reasoning level" in admin.get("/account").text
+    assert chatgpt.status(site.settings.data_dir)["model"] == "big"
+
+    site.settings.llm_model = LUNA  # the level can still be picked
+    admin.post("/chatgpt/model", data={"effort": "medium"})
+    page = admin.get("/account").text
+    assert 'name="model"' not in page and '<option value="medium" selected>' in page
+    assert llm.configured(site.settings).name == f"chatgpt {LUNA} medium"
+    site.settings.llm_effort = "high"
+    page = admin.get("/account").text
+    assert "as set by PODBLOCK_LLM_EFFORT" in page and "/chatgpt/model" not in page
+    site.settings.llm_model = None
+    page = admin.get("/account").text
+    assert 'name="model"' in page and 'name="effort"' not in page
 
 
 def test_opened_on_its_own_computer_it_is_sent_straight_back(openai, site):

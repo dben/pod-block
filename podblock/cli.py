@@ -639,7 +639,7 @@ def main(argv: list[str] | None = None) -> None:
                    help="the Codex CLI, an OpenAI-compatible server at $PODBLOCK_LLM_URL, or the ChatGPT account "
                         "signed in to in the web app (default: %(default)s)")
     p.add_argument("--model", help="the model to ask (default: Codex's own, or $PODBLOCK_LLM_MODEL)")
-    p.add_argument("--effort", help="how hard Codex's or ChatGPT's model should think, e.g. low, medium or high")
+    p.add_argument("--effort", help="how hard the model should think, e.g. low, medium or high")
     p.add_argument("--answers", type=Path, metavar="DIR",
                    help="where answers are kept, so the same question is asked once (default: DATA_DIR/ad-answers)")
     p.add_argument("--judged", type=Path, metavar="FILE",

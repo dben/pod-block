@@ -728,6 +728,7 @@ def test_which_model_is_set_by_the_environment(tmp_path, monkeypatch):
     url = {"PODBLOCK_LLM_URL": "http://llm.test/v1", "PODBLOCK_LLM_MODEL": "m", "PODBLOCK_LLM_KEY": "secret"}
     found = settings(**{**url, "PODBLOCK_LLM_KEY": "hush"})
     assert found.llm == "endpoint" and llm.configured(found).name == "http://llm.test/v1 m"
+    assert llm.configured(settings(**url, PODBLOCK_LLM_EFFORT="high")).name == "http://llm.test/v1 m high"
     assert found.llm_key == "hush" and "hush" not in repr(found)
     assert settings(**url, PODBLOCK_LLM="none").llm is None
     assert llm.configured(settings(PODBLOCK_LLM="codex", PODBLOCK_LLM_EFFORT="low")).name == "codex default low"

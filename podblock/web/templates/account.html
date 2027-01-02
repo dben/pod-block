@@ -48,14 +48,30 @@
     your plan.{% if not chatgpt.transcriber %} It needs captions, and no transcriber is set.{% endif %}</p>
   {% if chatgpt.fixed %}
   <p class="hint">The model is {{ chatgpt.fixed }}, as set by PODBLOCK_LLM_MODEL.</p>
-  {% elif chatgpt.models %}
+  {% endif %}
+  {% if chatgpt.fixed_effort %}
+  <p class="hint">The reasoning level is {{ chatgpt.fixed_effort }}, as set by PODBLOCK_LLM_EFFORT.</p>
+  {% endif %}
+  {% set pick_model = chatgpt.models and not chatgpt.fixed %}
+  {% if pick_model or not chatgpt.fixed_effort %}
   <form class="stack-form" method="post" action="/chatgpt/model">
+    {% if pick_model %}
     <label class="field">
       <span>Model</span>
       <select class="input" name="model">
         {% for m in chatgpt.models %}<option value="{{ m.slug }}" {% if m.slug == chatgpt.model %}selected{% endif %}>{{ m.name }}</option>{% endfor %}
       </select>
     </label>
+    {% endif %}
+    {% if not chatgpt.fixed_effort %}
+    <label class="field">
+      <span>Reasoning</span>
+      <select class="input" name="effort">
+        {% for e in chatgpt.efforts %}<option value="{{ e }}" {% if e == chatgpt.effort %}selected{% endif %}>{{ chatgpt.effort_names[e] }}</option>{% endfor %}
+      </select>
+    </label>
+    <p class="hint">Higher levels use more of your plan.</p>
+    {% endif %}
     <button class="btn btn-ghost btn-sm" type="submit">Save</button>
   </form>
   {% endif %}

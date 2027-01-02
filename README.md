@@ -228,6 +228,7 @@ Or point pod-block at any OpenAI-compatible server:
 | `PODBLOCK_LLM_URL` | its address, up to `/v1` |
 | `PODBLOCK_LLM_MODEL` | the model to ask |
 | `PODBLOCK_LLM_KEY` | its key, if it needs one |
+| `PODBLOCK_LLM_EFFORT` | its reasoning level, e.g. `low`, if it takes one |
 
 Then turn on **Cut ads a language model finds in the captions** in a show's
 Settings. It's off for every show until you do. Each new download's captions,

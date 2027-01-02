@@ -127,22 +127,25 @@ class Codex:
 
 
 class Endpoint:
-    def __init__(self, url: str, model: str, key: str | None = None):
-        self.url, self.model, self._key = url.rstrip("/"), model, key
-        self.name = f"{self.url} {model}"
+    def __init__(self, url: str, model: str, key: str | None = None, effort: str | None = None):
+        self.url, self.model, self._key, self.effort = url.rstrip("/"), model, key, effort
+        self.name = f"{self.url} {model}" + (f" {effort}" if effort else "")
 
     @classmethod
-    def from_env(cls, model: str | None = None) -> Endpoint:
+    def from_env(cls, model: str | None = None, effort: str | None = None) -> Endpoint:
         url, model = os.environ.get("PODBLOCK_LLM_URL"), model or os.environ.get("PODBLOCK_LLM_MODEL")
         if not url or not model:
             raise ModelError("set PODBLOCK_LLM_URL and PODBLOCK_LLM_MODEL (and PODBLOCK_LLM_KEY, if it needs a key)")
-        return cls(url, model, os.environ.get("PODBLOCK_LLM_KEY") or None)
+        return cls(url, model, os.environ.get("PODBLOCK_LLM_KEY") or None,
+                   effort or os.environ.get("PODBLOCK_LLM_EFFORT") or None)
 
     def ask(self, instructions: str, text: str, schema: dict) -> Answer:
         body = {"model": self.model,
                 "messages": [{"role": "system", "content": instructions}, {"role": "user", "content": text}],
                 "response_format": {"type": "json_schema",
                                     "json_schema": {"name": "answer", "strict": True, "schema": schema}}}
+        if self.effort:  # only when asked for, as not every server knows it
+            body["reasoning_effort"] = self.effort
         try:
             resp = requests.post(f"{self.url}/chat/completions", json=body, timeout=TIMEOUT,
                                  headers={"Authorization": f"Bearer {self._key}"} if self._key else None)
@@ -169,8 +172,9 @@ class ChatGPT:
     """The Responses API, on the plan of the ChatGPT account signed in to."""
 
     def __init__(self, data_dir: Path, model: str | None = None, effort: str | None = None):
-        self.data_dir, self.effort = data_dir, effort or "low"  # low found the ads as well as anything needs
-        self.model = model or chatgpt.status(data_dir)["model"]
+        picked = chatgpt.status(data_dir, model)  # on the Account page, where they aren't given
+        self.data_dir, self.model, self.effort = data_dir, picked["model"], effort or picked["effort"]
+        self._fixed = effort
         self.name = f"chatgpt {self.model} {self.effort}"
 
     def ask(self, instructions: str, text: str, schema: dict) -> Answer:
@@ -178,7 +182,8 @@ class ChatGPT:
             token = chatgpt.access_token(self.data_dir)
             if not self.model:
                 chatgpt.refresh_models(self.data_dir)  # they couldn't be listed at sign-in
-                self.model = chatgpt.status(self.data_dir)["model"]
+                picked = chatgpt.status(self.data_dir)
+                self.model, self.effort = picked["model"], self._fixed or picked["effort"]
                 if not self.model:
                     raise ModelError("the ChatGPT account has no model to ask")
             body = {"model": self.model, "instructions": instructions, "input": [{"role": "user", "content": text}],
@@ -267,7 +272,7 @@ def backend(name: str, model: str | None = None, effort: str | None = None,
         if data_dir is None or not chatgpt.connected(data_dir):
             raise ModelError("nobody is signed in to ChatGPT; the admin can on the web app's Account page")
         return ChatGPT(data_dir, model, effort)
-    return Codex(model, effort) if name == "codex" else Endpoint.from_env(model)
+    return Codex(model, effort) if name == "codex" else Endpoint.from_env(model, effort)
 
 
 def ready(settings: Settings) -> bool:
@@ -282,7 +287,7 @@ def configured(settings: Settings) -> Codex | Endpoint | ChatGPT:
     if settings.llm == "codex":
         return Codex(settings.llm_model, settings.llm_effort)
     if settings.llm == "endpoint" and settings.llm_url and settings.llm_model:
-        return Endpoint(settings.llm_url, settings.llm_model, settings.llm_key)
+        return Endpoint(settings.llm_url, settings.llm_model, settings.llm_key, settings.llm_effort)
     raise ModelError("no language model is set (PODBLOCK_LLM, or ChatGPT on the Account page)")
 
 

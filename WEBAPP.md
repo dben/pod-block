@@ -62,7 +62,7 @@ Others:
 | `PODBLOCK_LLM` | the language model that reads captions for ads: `chatgpt`, `endpoint`, `codex` or `none`. Unset, it is `endpoint` once the two below are set, else `chatgpt`, which does nothing until the admin signs in (see [Ads found by reading](#ads-found-by-reading)) |
 | `PODBLOCK_LLM_URL`, `PODBLOCK_LLM_MODEL` | an OpenAI-compatible server's address, up to `/v1`, and the model to ask there. For `codex` and `chatgpt`, the model is optional; set, it overrides the one picked on the Account page |
 | `PODBLOCK_LLM_KEY` | its key, if it needs one |
-| `PODBLOCK_LLM_EFFORT` | how hard Codex's or ChatGPT's model should think, e.g. `low` (ChatGPT's default) |
+| `PODBLOCK_LLM_EFFORT` | how hard the model should think, e.g. `low`. Optional; set, it overrides the level picked on the Account page. An OpenAI-compatible server is sent it as `reasoning_effort`, and only when it is set |
 | `PODBLOCK_JOBS` | where jobs run: `process` (default, a `podblock worker` that `serve` starts), `threads` (inside `serve`) or `none` (run `podblock worker` yourself; only one may run) |
 | `FORWARDED_ALLOW_IPS` | Uvicorn's own: which proxies to trust for `X-Forwarded-*` headers; set it to the ingress's address range |
 
@@ -416,6 +416,10 @@ in preview and may change.
   limit, reading stops for an hour at a time.
 - **The model.** The account's newest Luna to begin with, a light model, as
   finding ads doesn't take a bigger one. The Account page has the rest.
+- **Reasoning.** How hard the model thinks: low to begin with. The Account
+  page lists the levels the model has, or low, medium and high if OpenAI
+  doesn't say. Higher ones use more of the plan. A model without the level
+  picked uses low.
 - **Where it's kept.** In `chatgpt.json` in the data folder, which only the
   app's user can read. Anyone with that file can use the plan through it, so
   leave it out of backups others can read; without it, you sign in again.
@@ -891,7 +895,7 @@ only looks at fingerprinted ones, so they don't affect it.
 | `GET /jobs`, `POST /jobs/{id}/cancel`, `POST /jobs/{id}/retry` | yes | job queue |
 | `GET /account`, `POST /account/password` | yes | change your own password |
 | `POST /chatgpt/start`, `GET /auth/callback`, `POST /chatgpt/finish` | admin; the callback no | sign in with ChatGPT: off to it, back from it, and back with the `address` pasted. The callback goes by the sign-in's secret `state` |
-| `POST /chatgpt/model`, `POST /chatgpt/sign-out` | admin | the `model` to ask; sign out |
+| `POST /chatgpt/model`, `POST /chatgpt/sign-out` | admin | the `model` to ask and its `effort`; sign out |
 | `GET /users`, `POST /users` | admin | list users; add one (`username`, `password`) |
 | `POST /users/{id}/password`, `POST /users/{id}/remove` | admin | new password; remove |
 | `GET /downloads?sort=` | admin | every download on disk, with sizes |

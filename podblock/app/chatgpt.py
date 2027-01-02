@@ -57,6 +57,10 @@ PENDING_SEC = 15 * 60.0  # how long a sign-in may take
 EARLY = 5 * 60.0  # refresh an access token this long before it runs out (they last an hour)
 TIMEOUT = 30
 LIGHT = "luna"  # in the names of the light models, which finding ads needs no more than: the newest is picked
+EFFORTS = {"none": "None", "minimal": "Minimal", "low": "Low", "medium": "Medium", "high": "High",
+           "xhigh": "Extra high", "max": "Maximum"}  # how hard a model can think; each has some of these
+USUAL_EFFORTS = ["low", "medium", "high"]  # for a model that doesn't say which
+EFFORT = "low"  # until another is picked: it found the ads as well as anything needs
 ENDED = {"invalid_grant", "invalid_refresh_token", "token_expired", "refresh_token_expired",
          "refresh_token_invalidated", "refresh_token_reused"}  # refreshing again won't help
 
@@ -111,13 +115,17 @@ def connected(data_dir: Path) -> bool:
     return bool(kept.get("tokens") or kept.get("ended"))
 
 
-def status(data_dir: Path) -> dict:
+def status(data_dir: Path, model: str | None = None) -> dict:
     """How the sign-in stands, for the Account page, with no tokens in it: {signed_in, ended, email, model, models,
-    problem}. `email` is also that of an account signed out of, to sign in to again."""
+    efforts, effort, problem}. `email` is also that of an account signed out of, to sign in to again. `efforts` are
+    those the model has, and `effort` the one to use: `model`'s, if given, in place of the one picked."""
     kept = _read(data_dir)
+    model = model or kept.get("model")
+    efforts = next((m.get("efforts") for m in kept.get("models") or [] if m["slug"] == model), None) or USUAL_EFFORTS
+    effort = next((e for e in (kept.get("effort"), EFFORT) if e in efforts), efforts[0])
     return {"signed_in": bool(kept.get("tokens")), "ended": bool(kept.get("ended")),
-            "email": (kept.get("account") or {}).get("email"), "model": kept.get("model"),
-            "models": kept.get("models") or [], "problem": kept.get("problem")}
+            "email": (kept.get("account") or {}).get("email"), "model": model,
+            "models": kept.get("models") or [], "efforts": efforts, "effort": effort, "problem": kept.get("problem")}
 
 
 # ---- signing in ------------------------------------------------------------------------
@@ -279,11 +287,19 @@ def access_token(data_dir: Path, refused: str | None = None) -> str:
         return kept["tokens"]["access"]
 
 
+def _efforts(model: dict) -> list[str]:
+    """How hard it can think, of `EFFORTS`. Codex's list of models says, and OpenAI's has its shape, but its
+    documentation doesn't promise this part. Empty if it isn't there."""
+    levels = model.get("supported_reasoning_levels")
+    has = [level.get("effort") for level in levels if isinstance(level, dict)] if isinstance(levels, list) else []
+    return [e for e in EFFORTS if e in has]
+
+
 def refresh_models(data_dir: Path) -> None:
     """Save which models the account has, and pick one if none of them is picked."""
     reply = _get(f"{API}/models", access_token(data_dir))
-    found = [{"slug": m["slug"], "name": m.get("display_name") or m["slug"]} for m in reply.get("models") or []
-             if m.get("slug") and m.get("visibility") == "list"]
+    found = [{"slug": m["slug"], "name": m.get("display_name") or m["slug"], "efforts": _efforts(m)}
+             for m in reply.get("models") or [] if m.get("slug") and m.get("visibility") == "list"]
     slugs = [m["slug"] for m in found]
     with _locked(data_dir):
         kept = _read(data_dir)
@@ -293,13 +309,15 @@ def refresh_models(data_dir: Path) -> None:
         _write(data_dir, kept)
 
 
-def choose(data_dir: Path, model: str) -> bool:
-    """Ask this model from now on. Returns whether the account has it."""
+def choose(data_dir: Path, model: str | None = None, effort: str | None = None) -> bool:
+    """Ask this model, and have it think this hard, from now on; what isn't given stays. Returns False, with nothing
+    saved, if the account doesn't have the model or there is no such effort. One that only this model lacks is
+    saved, for a model that has it: `status` says which is used."""
     with _locked(data_dir):
         kept = _read(data_dir)
-        if model not in [m["slug"] for m in kept.get("models") or []]:
+        if model and model not in [m["slug"] for m in kept.get("models") or []] or effort and effort not in EFFORTS:
             return False
-        kept["model"] = model
+        kept.update({k: v for k, v in (("model", model), ("effort", effort)) if v})
         _write(data_dir, kept)
     return True
 
