@@ -4,7 +4,7 @@ import shutil
 
 import pytest
 
-from fakes import FakeWeb, make_episodes
+from fakes import FakeDirectory, FakeWeb, make_episodes
 from podblock.app.db import connect, prepare
 
 
@@ -12,6 +12,12 @@ from podblock.app.db import connect, prepare
 def web(monkeypatch):
     """The network, as far as fetching feeds goes: put a feed's XML in `web.pages[url]`."""
     return FakeWeb(monkeypatch)
+
+
+@pytest.fixture
+def apple(monkeypatch):
+    """Apple's podcast directory: add a show to it with `apple.show(number, feed address)`."""
+    return FakeDirectory(monkeypatch)
 
 
 @pytest.fixture

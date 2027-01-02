@@ -29,6 +29,7 @@ detector, and `CLI.md` the command line.
   - [On demand](#on-demand)
   - [Show settings](#show-settings)
   - [Users and logins](#users-and-logins)
+  - [The API and podcast requests](#the-api-and-podcast-requests)
   - [Jobs, Downloads and Timings pages](#jobs-downloads-and-timings-pages)
 - [Design](#design)
   - [Decisions](#decisions)
@@ -701,6 +702,43 @@ podcast.
   starts with every podcast. Removing a podcast takes it off everyone's
   page.
 
+### The API and podcast requests
+
+Other apps can find and add podcasts through `/api/v1`. The
+[Silo plugin](silo-plugin/README.md) does.
+
+- **The key.** The admin makes one on the Account page, under API key for
+  apps. It's shown once; only its hash is kept. Reset key replaces it, and
+  the old one stops working. It opens the API and nothing else, and the
+  admin's own key doesn't open the API.
+- **Calls.** They send `Authorization: Bearer <key>`. Errors come back as
+  `{"error": "..."}`. `country` is a two-letter code, `us` when left out.
+
+| Call | Answer |
+| --- | --- |
+| `GET /status` | `{"app": "pod-block", "api": 1}` |
+| `GET /charts` | the charts: `key` and `title` |
+| `GET /charts/{key}?country=&limit=` | Apple's most popular podcasts, each with its `status` here |
+| `GET /search?q=&country=` | podcasts by name, the same way |
+| `GET /podcasts?requester=` | every podcast followed, or those one person requested |
+| `POST /podcasts` | adds one. JSON: `apple_id` or `url`, and optionally `country` and `requested_by` (`id`, `name`). 201 when it's new, 200 when it was here |
+
+```sh
+curl https://pod-block.example.com/api/v1/podcasts \
+  -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{"apple_id": 1200361736}'
+```
+
+- **Status.** `added` (nothing downloaded yet), `processing`, `available`
+  (an episode is ready) or `removed` (requested once, no longer followed).
+  It's null for a podcast that was never here.
+- **Requests.** A request adds the podcast straight away and puts it on the
+  admin's home page. Its page says who requested it. Episodes download as
+  they do for any podcast: when someone picks them, or with "Download new
+  episodes" on.
+- **Charts** are Apple's, kept for 3 hours, and for longer while Apple
+  doesn't answer.
+
 ### Jobs, Downloads and Timings pages
 
 - **Jobs.** For everyone, with a count in the nav. It shows running, queued
@@ -830,7 +868,7 @@ Three layers, each importing only the ones below it
 | Layer | Where | What |
 | --- | --- | --- |
 | Web app | `podblock/web/` | `app.py` puts the FastAPI app together; `routes/` has one module per part of the site, each parsing a request, calling the app and rendering; `deps.py` is what routes ask for (the database, the user); `templating.py`, `templates/` and `static/` are the pages |
-| App | `podblock/app/` | everything else the app does, with no HTTP in it: following feeds (`following.py`), the job queue (`jobs.py`) and what the jobs do (`processing.py`, `captions.py`, `ad_job.py`), the states episodes and jobs move through (`states.py`), the worker process that runs them (`worker.py`), private feeds (`private_feeds.py`), users, filters, grabs, retention, and the database's tables and transactions (`db.py`) |
+| App | `podblock/app/` | everything else the app does, with no HTTP in it: following feeds (`following.py`), podcast requests (`podcast_requests.py`), Apple's directory (`directory.py`), the job queue (`jobs.py`) and what the jobs do (`processing.py`, `captions.py`, `ad_job.py`), the states episodes and jobs move through (`states.py`), the worker process that runs them (`worker.py`), private feeds (`private_feeds.py`), users, filters, grabs, retention, and the database's tables and transactions (`db.py`) |
 | Detector | `podblock/*.py` | fingerprinting, matching, the block store, reports and cutting; the command line (`cli.py`) starts all three |
 
 The worker process imports only the app and the detector, so it runs
@@ -838,11 +876,12 @@ without the web app's extras.
 
 ### Data model
 
-The app's tables and columns, added by migrations 1 to 24 in
+The app's tables and columns, added by migrations 1 to 25 in
 `podblock/app/db.py`, beside the detector's (see "Data" in `HOW-IT-WORKS.md`):
 
 ```
-settings: app_schema, api_key_hash, auth_epoch, secret_key   -- rows beside the detector's own
+settings: app_schema, api_key_hash, auth_epoch, secret_key,  -- rows beside the detector's own
+          app_key_hash, app_key_made_at                      -- the API key for apps
 
 users          + session_version,                            -- goes up on a new password, ending other sessions
                  last_login_at, omni_token
@@ -862,7 +901,9 @@ podcasts  + author, description, image_url, link, language, categories (JSON), e
             intro_phrases, outro_phrases,                    -- JSON lists (phrases.py)
             transcript_check,                                -- NULL: on when its feed has transcripts
             read_ads, leave_promos, hold_for_ads,            -- ads found by reading (reading.py)
-            hold_for_captions                                -- new episodes wait for them (captions.py)
+            hold_for_captions,                               -- new episodes wait for them (captions.py)
+            apple_id                                         -- its number in Apple's directory, when known
+podcast_requests(requester, podcast_id, name, requested_at)  -- who asked for it through the API
 episodes  + pub_ts, summary, image_url, link, audio_type, audio_length, feed_duration,
             season, episode_number, episode_type, explicit,
             item_xml,                                        -- raw <item>
@@ -945,6 +986,8 @@ only looks at fingerprinted ones, so they don't affect it.
 | `POST /episodes/{id}/keep` | yes | keep it or stop keeping it |
 | `GET /jobs`, `POST /jobs/{id}/cancel`, `POST /jobs/{id}/retry` | yes | job queue |
 | `GET /account`, `POST /account/password` | yes | change your own password |
+| `POST /account/app-key`, `POST /account/app-key/remove` | admin | make or reset the API key for apps; remove it |
+| `/api/v1/...` | API key for apps | see [The API and podcast requests](#the-api-and-podcast-requests) |
 | `POST /chatgpt/start`, `GET /auth/callback`, `POST /chatgpt/finish` | admin; the callback no | sign in with ChatGPT: off to it, back from it, and back with the `address` pasted. The callback goes by the sign-in's secret `state` |
 | `POST /openrouter/connect`, `POST /openrouter/settings`, `POST /openrouter/disconnect` | admin | check and keep an OpenRouter `key`; the `model` for captions and whether to `use` it; forget the key |
 | `POST /chatgpt/model`, `POST /chatgpt/sign-out` | admin | the `model` to ask and its `effort`; sign out |

@@ -434,31 +434,6 @@ def test_what_reads_as_an_address():
         assert directory.as_address(text) is None
 
 
-class FakeDirectory:
-    """Stands in for Apple's search and lookup."""
-
-    def __init__(self, monkeypatch):
-        self.shows: list[dict] = []
-        self.calls: list[tuple] = []
-        monkeypatch.setattr(directory, "_get", self.get)
-
-    def get(self, url, **params):
-        self.calls.append((url, params))
-        if url == directory.LOOKUP_URL:
-            return [s for s in self.shows if str(s["collectionId"]) == params["id"]]
-        return self.shows
-
-    def show(self, n, feed_url, **kw):
-        self.shows.append({"collectionId": n, "collectionName": f"Found {n}", "artistName": "Someone",
-                           "feedUrl": feed_url, "artworkUrl600": f"https://img.example.com/{n}.jpg",
-                           "primaryGenreName": "Comedy", "trackCount": 12, **kw})
-
-
-@pytest.fixture
-def apple(monkeypatch):
-    return FakeDirectory(monkeypatch)
-
-
 def test_a_name_searches_the_directory(client, web, apple):
     pod = add(client, web, item(1))
     apple.show(1, URL)
@@ -495,7 +470,7 @@ def test_an_apple_podcasts_link_follows_its_feed(client, web, apple):
     apple.show(152249110, URL)
     res = client.post("/podcasts", data={"url": "https://podcasts.apple.com/us/podcast/example/id152249110?i=1"})
     assert res.status_code == 303 and res.headers["location"].startswith("/podcasts/")
-    assert apple.calls == [(directory.LOOKUP_URL, {"id": "152249110", "entity": "podcast"})]
+    assert apple.calls == [(directory.LOOKUP_URL, {"id": "152249110", "entity": "podcast", "country": "us"})]
     res = client.post("/podcasts", data={"url": "https://podcasts.apple.com/us/podcast/gone/id999"})
     assert "Couldn&#39;t add that feed: Apple Podcasts has no feed for that show." in res.text
 

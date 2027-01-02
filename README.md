@@ -269,6 +269,12 @@ out of your feeds until they've been read, for 3 hours at most.
 - **Clean-up.** Downloads go after the show's clean-up time. An episode
   everyone has archived or filtered goes after a day.
 
+### Podcast requests in Silo (optional)
+
+The [Silo plugin](silo-plugin/README.md) adds a Podcast Requests page to
+[Silo](https://github.com/Silo-Server/silo-server). People browse Apple's
+charts or search there, and the podcasts they request are added to pod-block.
+
 ## Command line
 
 `podblock` also runs on its own, with no web app: point it at feeds or audio
@@ -281,6 +287,7 @@ files and it lists what repeats. See [`CLI.md`](CLI.md).
 | [`HOW-IT-WORKS.md`](HOW-IT-WORKS.md) | block types, how repeats and ad breaks are found, speed, the database |
 | [`WEBAPP.md`](WEBAPP.md) | the web app in full: settings, features, design, routes |
 | [`CLI.md`](CLI.md) | the command line |
+| [`silo-plugin/README.md`](silo-plugin/README.md) | podcast requests in Silo |
 | [`deployment/README.md`](deployment/README.md) | running on Kubernetes |
 
 The screenshots show made-up podcasts with made-up audio.

@@ -56,6 +56,7 @@
       </div>
       <p class="hint">
         {% if podcast.feed_url %}Checked {{ podcast.last_refreshed_at|ago }}{% else %}No feed; added from files{% endif %}
+        {% if requesters %} · Requested by {{ requesters|join(', ') }}{% endif %}
         {% if podcast.last_error %}<span class="text-error"> · Last refresh failed: {{ podcast.last_error }}</span>{% endif %}
       </p>
     </div>

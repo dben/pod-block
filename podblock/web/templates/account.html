@@ -153,4 +153,33 @@
   {% endif %}
 </section>
 {% endif %}
+
+{% if user.is_admin %}
+<section class="card form-card" id="app-key">
+  <h2>API key for apps</h2>
+  <p class="muted">Lets another app find and add podcasts here, such as the
+    <a href="https://github.com/dben/pod-block/tree/main/silo-plugin" target="_blank" rel="noopener">Silo plugin</a>.
+    It can't log in.</p>
+  {% if app_key %}
+  <label class="field" for="new-app-key"><span>New key</span></label>
+  <div class="copy-row">
+    <input class="input mono" id="new-app-key" type="text" value="{{ app_key }}" readonly>
+    <button class="btn btn-primary" type="button" data-copy="#new-app-key">Copy</button>
+  </div>
+  <p class="hint">Shown once. Copy it now.</p>
+  {% elif app_key_made_at is not none %}
+  <p class="hint">Made {{ app_key_made_at|ago }}.</p>
+  {% endif %}
+  <div class="show-actions">
+    <form method="post" action="/account/app-key"{% if app_key_made_at is not none %} data-confirm="Reset the API key? Apps using the old one stop working until you give them the new one."{% endif %}>
+      <button class="btn btn-sm {{ 'btn-ghost' if app_key_made_at is not none else 'btn-primary' }}" type="submit">{{ 'Reset key' if app_key_made_at is not none else 'Make a key' }}</button>
+    </form>
+    {% if app_key_made_at is not none %}
+    <form method="post" action="/account/app-key/remove" data-confirm="Remove the API key? Apps using it stop working.">
+      <button class="btn btn-ghost btn-sm" type="submit">Remove key</button>
+    </form>
+    {% endif %}
+  </div>
+</section>
+{% endif %}
 {% endblock %}

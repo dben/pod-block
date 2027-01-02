@@ -3,6 +3,9 @@
 The admin logs in with an API key; only its hash is stored. Everyone else
 has a user name and a password, which the admin sets and they can change.
 Passwords are stored as scrypt hashes.
+
+Other apps use a key of their own (the app key), for the API and nothing else.
+The admin makes, resets and removes it on the Account page.
 """
 
 from __future__ import annotations
@@ -49,6 +52,30 @@ def set_api_key(db: sqlite3.Connection, key: str) -> None:
 def check_api_key(db: sqlite3.Connection, key: str) -> bool:
     stored = setting(db, "api_key_hash")
     return bool(stored and key) and hmac.compare_digest(stored, _hash(key))
+
+
+def new_app_key(db: sqlite3.Connection) -> str:
+    """Make and store a new key for other apps, replacing the old one."""
+    key = "pb_" + secrets.token_urlsafe(24)
+    with transaction(db):
+        set_setting(db, "app_key_hash", _hash(key))
+        set_setting(db, "app_key_made_at", str(time.time()))
+    return key
+
+
+def check_app_key(db: sqlite3.Connection, key: str) -> bool:
+    stored = setting(db, "app_key_hash")
+    return bool(stored and key) and hmac.compare_digest(stored, _hash(key))
+
+
+def app_key_made_at(db: sqlite3.Connection) -> float | None:
+    """When the key for other apps was made, or None when there isn't one."""
+    return float(setting(db, "app_key_made_at") or 0) if setting(db, "app_key_hash") else None
+
+
+def remove_app_key(db: sqlite3.Connection) -> None:
+    with transaction(db):
+        db.execute("DELETE FROM settings WHERE key IN ('app_key_hash', 'app_key_made_at')")
 
 
 def auth_epoch(db: sqlite3.Connection) -> int:

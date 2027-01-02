@@ -16,9 +16,29 @@ router = APIRouter()
 
 
 @router.get("/account")
-def account(request: Request, user=Depends(current_user)) -> Response:
+def account(request: Request, user=Depends(current_user), db: sqlite3.Connection = Depends(get_db)) -> Response:
+    return _account_page(request, user, db)
+
+
+def _account_page(request: Request, user, db: sqlite3.Connection, **context) -> Response:
     return page(request, "account.html", title="Account", nav="account", user=user,
-                chatgpt=chatgpt.card(request, user), openrouter=openrouter.card(request, user))
+                chatgpt=chatgpt.card(request, user), openrouter=openrouter.card(request, user),
+                app_key_made_at=accounts.app_key_made_at(db), **context)
+
+
+@router.post("/account/app-key")
+def new_app_key(request: Request, user=Depends(admin_user), db: sqlite3.Connection = Depends(get_db)) -> Response:
+    """Make or reset the key other apps use, and show it: only its hash is kept, so this is the one time."""
+    response = _account_page(request, user, db, app_key=accounts.new_app_key(db))
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@router.post("/account/app-key/remove")
+def remove_app_key(request: Request, user=Depends(admin_user), db: sqlite3.Connection = Depends(get_db)) -> Response:
+    accounts.remove_app_key(db)
+    flash(request, "API key removed.")
+    return RedirectResponse("/account#app-key", status_code=303)
 
 
 @router.post("/account/password")

@@ -18,6 +18,7 @@ from ...app import (
     library,
     missing,
     phrases,
+    podcast_requests,
     private_feeds,
     processing,
     reading,
@@ -251,6 +252,7 @@ def show_podcast(request: Request, podcast_id: int, view: str = "active", q: str
     return page(request, "podcast.html", title=pod["name"], nav="podcasts", user=user,
                 cut_sec=library.cut_seconds(db, podcast_id),
                 subscribed=library.subscribed(db, user["id"], podcast_id),
+                requesters=podcast_requests.requesters(db, podcast_id),
                 filters=filters.for_podcast(db, user["id"], podcast_id),
                 counts=library.counts(db, user["id"], podcast_id, narrow),
                 **context)
