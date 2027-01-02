@@ -85,6 +85,8 @@ ON_DEMAND_NOTE = "Fetched through a private feed"
 # A cleaned-up episode that can come back on demand, or one being cut (again) now; with `p` its podcast.
 ON_DEMAND = f"""(p.on_demand = 1 AND e.processed_at IS NOT NULL AND e.cut_duration IS NOT NULL
     AND ((e.state = 'expired' AND e.transcripts IS NOT NULL) OR e.state IN ({sql(ACTIVE)})))"""
+# A queued update leaves the last successful cut available until replacement.
+PLAYABLE = f"(e.state IN ('ready', {sql(ACTIVE)}) AND e.cut_path IS NOT NULL)"
 OUT_OF_STEP = {f"{PODCAST}chapters", f"{PODCAST}transcript", f"{PODCAST}soundbite", f"{PSC}chapters",
                f"{PODCAST}alternateEnclosure"}
 
@@ -158,7 +160,7 @@ def _downloaded_at(ep: sqlite3.Row) -> float | None:
 
 def _on_hand(rows: list[sqlite3.Row]) -> list[sqlite3.Row]:
     """Ready episodes whose cut file is on disk, and on-demand ones."""
-    return [r for r in rows if r["state"] != "ready" or Path(r["cut_path"]).exists()]
+    return [r for r in rows if not r["cut_path"] or Path(r["cut_path"]).is_file()]
 
 
 def published(db: sqlite3.Connection, podcast_id: int, user_id: int | None = None,
@@ -169,7 +171,7 @@ def published(db: sqlite3.Connection, podcast_id: int, user_id: int | None = Non
     mine = f"AND COALESCE(ue.archived, 0) = 0 AND NOT {HIDDEN}" if user_id is not None else ""
     rows = db.execute(
         f"""SELECT e.* FROM episodes e JOIN podcasts p ON p.id = e.podcast_id {USER_JOIN}
-            WHERE e.podcast_id = :podcast_id AND ((e.state = 'ready' AND e.cut_path IS NOT NULL) OR {ON_DEMAND})
+            WHERE e.podcast_id = :podcast_id AND ({PLAYABLE} OR {ON_DEMAND})
               AND NOT {HELD_BACK} {mine}
             ORDER BY {_order(by_download)}""",
         {"user_id": user_id, "podcast_id": podcast_id, "now": time.time()}).fetchall()
@@ -186,7 +188,7 @@ def omni_published(db: sqlite3.Connection, user_id: int, by_download: bool = Fal
             FROM episodes e JOIN podcasts p ON p.id = e.podcast_id AND p.followed = 1
             JOIN user_podcasts up ON up.podcast_id = p.id AND up.user_id = :user_id
             {USER_JOIN}
-            WHERE ((e.state = 'ready' AND e.cut_path IS NOT NULL) OR {ON_DEMAND})
+            WHERE ({PLAYABLE} OR {ON_DEMAND})
               AND COALESCE(ue.archived, 0) = 0 AND NOT {HIDDEN} AND NOT {HELD_BACK}
             ORDER BY {_order(by_download)}""", {"user_id": user_id, "now": time.time()}).fetchall()
     return _on_hand(rows)
@@ -260,7 +262,7 @@ def _item(ep: sqlite3.Row, link: str, art: str | None = None, by_download: bool 
     enclosure.attrib.update(url=link + suffix(ep), length=str(ep["cut_bytes"] or 0),
                             type=ep["cut_type"] or "audio/mpeg")
     _set(item, f"{ITUNES}duration", _hms(ep["cut_duration"]))
-    ready = ep["state"] == "ready"
+    ready = bool(ep["cut_path"])
     if ready and chapters.has_chapters(ep):
         ET.SubElement(item, f"{PODCAST}chapters", url=f"{link}.chapters.json", type="application/json+chapters")
     for t in chapters.transcripts(ep) if ready else ():
@@ -370,7 +372,7 @@ def ready_episode(db: sqlite3.Connection, key: str, podcast_id: int | None = Non
     """The ready episode, with its cut file on disk, whose files are named `key`: of one podcast, or of any."""
     rows = db.execute(
         f"""SELECT e.* FROM episodes e JOIN podcasts p ON p.id = e.podcast_id AND p.followed = 1
-            WHERE e.state = 'ready' AND instr(e.cut_path, ?) > 0 {'AND e.podcast_id = ?' if podcast_id else ''}""",
+            WHERE {PLAYABLE} AND instr(e.cut_path, ?) > 0 {'AND e.podcast_id = ?' if podcast_id else ''}""",
         (key, *([podcast_id] if podcast_id else []))).fetchall()
     return next((r for r in rows if media.key(r["guid"]) == key and Path(r["cut_path"]).exists()), None)
 

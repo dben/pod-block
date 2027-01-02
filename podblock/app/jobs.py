@@ -93,8 +93,8 @@ def enqueue_task(db: sqlite3.Connection, kind: str, user_id: int | None, payload
 
 def claim(db: sqlite3.Connection, kinds: tuple[str, ...] | None = None, besides: tuple[str, ...] = ()
           ) -> sqlite3.Row | None:
-    """Take the oldest queued job whose episode no running job holds, mark it running and have it hold its
-    episode; None when there is none. Only jobs of `kinds`, when given, and none of `besides`."""
+    """Prefer first downloads over background updates, then claim the oldest eligible job.
+    Hold its episode until completion. Return None if idle. Only jobs of `kinds`, when given, and none of `besides`."""
     which, of = "", (*(kinds or ()), *besides)
     if kinds is not None:
         which += f" AND kind IN ({', '.join('?' * len(kinds))})"
@@ -108,7 +108,9 @@ def claim(db: sqlite3.Connection, kinds: tuple[str, ...] | None = None, besides:
                       progress = NULL, error = NULL
                WHERE id = (SELECT j.id FROM jobs j LEFT JOIN episodes e ON e.id = j.episode_id
                            WHERE j.state = 'queued' AND (e.id IS NULL OR NOT {HELD}){which}
-                           ORDER BY j.id LIMIT 1)
+                           ORDER BY CASE WHEN j.kind = 'process' AND e.processed_at IS NOT NULL
+                                         AND e.ads_hold_until IS NULL AND j.payload IS NOT NULL
+                                         THEN 1 ELSE 0 END, j.id LIMIT 1)
                  AND state = 'queued'
                RETURNING *""", (time.time(), *of)).fetchone()
         if row is not None and row["episode_id"]:
