@@ -40,7 +40,8 @@ WORKER_LOCK = "worker.lock"  # held by the one process running jobs, beside the 
 RESTART_MAX = 60  # seconds: the longest wait before starting a job process that keeps dying
 PARENT_CHECK = 2  # seconds between checks that the web app that started a worker is still there
 
-RUNNERS = {"process": processing.run, "edit": processing.run_edit, "unlearn": processing.run_unlearn,
+RUNNERS = {"render": processing.update, "rescan": processing.update, "history": processing.history,
+           "process": processing.run, "edit": processing.run_edit, "unlearn": processing.run_unlearn,
            captions.KIND: captions.run, reading.KIND: ad_job.run}
 LANES = {"jobs": {"besides": (captions.KIND, reading.KIND)}, "captions": {"kinds": (captions.KIND,)},
          "ads": {"kinds": (reading.KIND,)}}  # which threads take what

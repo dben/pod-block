@@ -221,3 +221,25 @@ def test_a_store_on_another_connection_shares_its_transactions(tmp_path):
     assert names(store) == [] and db.execute("SELECT * FROM settings WHERE key = 'mine'").fetchone() is None
     store.close()
     assert db.execute("SELECT 1").fetchone()[0] == 1  # the connection is its owner's to close
+
+
+def test_track_only_changed_match_locations_and_final_types(tmp_path):
+    store = Store(tmp_path / "db.sqlite")
+    ep = store.upsert_episode("one")
+    with store.track_matches() as (changed, new):
+        block = store.add_segment(tones(3), ep, 0, 20)
+        matches = [SegmentMatch(block, 0, 20, 0, 100)]
+        store.replace_occurrences(ep, matches)
+    assert changed == {ep} and new == {block}
+    with store.track_matches() as (changed, new):
+        store.replace_occurrences(ep, matches)
+        store.set_auto_types({block: BUMPER_IN}, set())
+        store.set_auto_types({}, set())
+    assert not changed and not new
+    with store.track_matches() as (changed, new):
+        store.set_auto_types({block: BUMPER_IN}, set())
+    assert changed == {ep} and not new
+    with store.track_matches() as (changed, new):
+        store.delete_segment(block)
+    assert changed == {ep} and not new
+    store.close()

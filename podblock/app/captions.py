@@ -100,9 +100,11 @@ def queue(db: sqlite3.Connection, settings: Settings, episode_ids: list[int], us
         ep = db.execute("SELECT * FROM episodes WHERE id = ?", (ep_id,)).fetchone()
         if ep is None or not wanted(ep, settings, force, check=_checking(db, settings, ep)):
             continue
-        if _active(db, ep_id):
-            continue
-        enqueue_task(db, KIND, user_id, json.dumps({"episode": ep_id, **({"force": True} if force else {})}))
+        with transaction(db):
+            if _active(db, ep_id):
+                continue
+            payload = {"episode": ep_id, **({"force": True} if force else {})}
+            enqueue_task(db, KIND, user_id, json.dumps(payload))
         queued.append(ep_id)
     return queued
 
@@ -269,8 +271,8 @@ def run(ctx: Context, settings: Settings) -> None:
     log.info("captions for episode %d: %d segments, %s%s", episode_id, len(heard["segments"]),
              heard["language"] or "language unknown",
              ", checked against the feed's transcript" if reference and compare else "")
-    if reference and compare and now["state"] == READY:
-        enqueue(ctx.db, "process", [episode_id], ctx.job["requested_by"], skip_ready=False,
+    if reference and compare and now["state"] in (READY, *ACTIVE):
+        enqueue(ctx.db, "rescan", [episode_id], ctx.job["requested_by"], skip_ready=False,
                 payload=json.dumps({"recut": True}), note="Waiting to be cut again: its transcript was checked")
     else:
         phrases.requeue(ctx.db, ep["podcast_id"], ctx.job["requested_by"], [episode_id],

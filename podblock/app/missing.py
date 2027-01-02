@@ -237,7 +237,7 @@ def requeue(db: sqlite3.Connection, podcast_id: int, user_id: int | None, note: 
     """Queue the show's ready episodes that have been checked to be cut again. Returns how many were queued."""
     rows = db.execute("SELECT * FROM episodes WHERE podcast_id = ? AND state = ?", (podcast_id, READY)).fetchall()
     ids = [ep["id"] for ep in rows if feed_transcript(ep) is not None and heard(ep)]
-    return len(enqueue(db, "process", ids, user_id, skip_ready=False, payload=json.dumps({"recut": True}),
+    return len(enqueue(db, "rescan", ids, user_id, skip_ready=False, payload=json.dumps({"recut": True}),
                        note=note))
 
 
