@@ -25,3 +25,4 @@ configMapGenerator:
       - FORWARDED_ALLOW_IPS=*  # trust X-Forwarded-* from the ingress; the Service isn't reachable otherwise
       # - PODBLOCK_WHISPER_URL=http://pod-block-whisper  # captions, once whisper/ is applied (see its kustomization)
       # - PODBLOCK_CAPTION_WORKERS=2  # captions at once: the whisper Deployment's replicas
+      # - PODBLOCK_WHISPER_MODEL=…  # when the URL is another OpenAI-compatible server's instead (whisper/README.md)

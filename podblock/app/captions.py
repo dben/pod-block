@@ -1,6 +1,7 @@
-"""The `captions` job: a transcript of an episode, made by the transcription service (whisper/).
+"""The `captions` job: a transcript of an episode, made by a Whisper.
 
-When `PODBLOCK_WHISPER_URL` is set, each episode that is downloaded and cut,
+Which one is transcriber.py's to say: what follows is about our own service
+(whisper/), and the rest is the same for all. When there is one, each episode that is downloaded and cut,
 and has no timed transcript from its feed, gets a `captions` job. The job
 sends the download (the uncut audio) to the service, which streams back what
 it hears, segment by segment, with a time for each word. Those are split into
@@ -67,11 +68,12 @@ import requests
 import urllib3
 
 from ..timing import Timer
-from . import chapters, missing, phrases, reading, speakers
+from . import chapters, missing, phrases, reading, speakers, transcriber
 from .config import Settings
 from .db import transaction
 from .jobs import Context, enqueue, enqueue_task
 from .states import ACTIVE, READY, sql
+from .transcriber import CaptionError, pause
 
 log = logging.getLogger(__name__)
 
@@ -93,10 +95,6 @@ HOLD_SEC = 24 * 3600.0  # the longest a new episode is held for them: a CPU may 
 HELD_BACK = "(p.hold_for_captions = 1 AND COALESCE(e.captions_hold_until, 0) > :now)"
 
 
-class CaptionError(Exception):
-    pass
-
-
 class CutOff(CaptionError):
     """The service couldn't be reached, or stopped answering part way: worth asking once more."""
 
@@ -106,9 +104,9 @@ class _Busy(Exception):
 
 
 def wanted(ep: sqlite3.Row, settings: Settings, force: bool = False, check: bool = False) -> bool:
-    """Whether an episode should get captions: the service is set, it has a download, and no timed transcript
+    """Whether an episode should get captions: there is a transcriber, it has a download, and no timed transcript
     (or, with `force` or `check`, whatever it has)."""
-    return bool(settings.whisper_url and ep["original_path"] and Path(ep["original_path"]).exists()
+    return bool(transcriber.ready(settings) and ep["original_path"] and Path(ep["original_path"]).exists()
                 and (force or not json.loads(ep["transcripts"] or "[]") or check))
 
 
@@ -239,7 +237,7 @@ def _stamp(secs: float) -> str:
 
 
 def webvtt(captions: list[tuple[float, float, str]]) -> str:
-    text = ["WEBVTT", "NOTE Made by pod-block with faster-whisper."]
+    text = ["WEBVTT", "NOTE Made by pod-block with Whisper."]
     for a, b, words in captions:
         words = words.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
         text.append(f"{_stamp(a)} --> {_stamp(b)}\n{words}")
@@ -276,7 +274,7 @@ def ask(ctx, url: str, what: str, audio: Path, params: dict | None = None, patie
             found = _ask(ctx, url, what, audio, params, leave_if_busy=time.monotonic() < give_up, took=took)
         except _Busy:
             ctx.step("Waiting for a free transcriber")
-            _pause(ctx, wait * random.uniform(1, 1.5))  # spread out, so jobs turned away together don't collide again
+            pause(ctx, wait * random.uniform(1, 1.5))  # spread out, so jobs turned away together don't collide again
             wait = min(wait * 2, BUSY_WAIT[1])
         except CutOff as e:
             if retried:
@@ -284,7 +282,7 @@ def ask(ctx, url: str, what: str, audio: Path, params: dict | None = None, patie
             retried = True
             log.warning("%s; asking again", e)
             ctx.step("Asking the transcriber again")
-            _pause(ctx, RETRY_AFTER)
+            pause(ctx, RETRY_AFTER)
         else:
             if timer is not None:
                 _report(timer, took, found["duration"], audio, tries, time.monotonic() - start)
@@ -301,14 +299,6 @@ def _report(timer: Timer, took: dict[str, float], duration: float | None, audio:
     for step in ("transcribe", "speakers"):
         if step in took:
             timer.add(f"captions.{step}", took[step], audio=duration)
-
-
-def _pause(ctx, seconds: float) -> None:
-    """Wait, noticing a cancel meanwhile."""
-    end = time.monotonic() + seconds
-    while (left := end - time.monotonic()) > 0:
-        time.sleep(min(left, 1.0))
-        ctx.progress(None)
 
 
 def _lines(resp: requests.Response):
@@ -396,8 +386,8 @@ def _ask(ctx, url: str, what: str, audio: Path, params: dict | None, leave_if_bu
 def run(ctx: Context, settings: Settings) -> None:
     payload = json.loads(ctx.job["payload"] or "{}")
     episode_id, force = payload.get("episode"), bool(payload.get("force"))
-    if not settings.whisper_url:
-        raise CaptionError("no transcriber is set (PODBLOCK_WHISPER_URL)")
+    if not transcriber.ready(settings):
+        raise CaptionError("there is no transcriber (PODBLOCK_WHISPER_URL, or OpenRouter on the Account page)")
     ep = ctx.db.execute("SELECT * FROM episodes WHERE id = ?", (episode_id,)).fetchone()
     if ep is None:
         raise CaptionError("the episode is gone")
@@ -406,11 +396,14 @@ def run(ctx: Context, settings: Settings) -> None:
         return  # it has one already: from its feed, or an earlier captions job
     if not ep["original_path"] or not Path(ep["original_path"]).exists():
         raise CaptionError("its download is gone; download it again for captions")
-    ctx.step("Sending the audio to the transcriber")
     language = _language(ctx.db, ep["podcast_id"])
-    heard = ask(ctx, settings.whisper_url, "transcribe", Path(ep["original_path"]),
-                {"language": language} if language else None,
-                patience=BUSY_PATIENCE if settings.caption_workers > 1 else 0.0, timer=ctx.timer)
+    if endpoint := transcriber.endpoint(settings):
+        heard = endpoint.transcribe(ctx, Path(ep["original_path"]), language, ep["duration"], ctx.timer)
+    else:
+        ctx.step("Sending the audio to the transcriber")
+        heard = ask(ctx, settings.whisper_url, "transcribe", Path(ep["original_path"]),
+                    {"language": language} if language else None,
+                    patience=BUSY_PATIENCE if settings.caption_workers > 1 else 0.0, timer=ctx.timer)
     stem = settings.media.transcripts(ep)
     path = stem.with_name(stem.name + ".captions.vtt")
     _write(path, webvtt(cues(heard["segments"])))

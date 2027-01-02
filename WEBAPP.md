@@ -17,6 +17,7 @@ detector, and `CLI.md` the command line.
   - [The timeline editor](#the-timeline-editor)
   - [Chapters and transcripts](#chapters-and-transcripts)
   - [Captions](#captions)
+  - [Captions with OpenRouter](#captions-with-openrouter)
   - [Intro and outro phrases](#intro-and-outro-phrases)
   - [Missing from the transcript](#missing-from-the-transcript)
   - [Ads found by reading](#ads-found-by-reading)
@@ -57,7 +58,8 @@ Others:
 | `PODBLOCK_SECURE_COOKIES` | `true` to send the session cookie over HTTPS only; set it behind TLS |
 | `PODBLOCK_PUBLIC_URL` | base URL for links in the private feed, e.g. `https://pods.example.com`; falls back to the address the request came to |
 | `PODBLOCK_WORKERS` | threads running jobs (default 1). Fingerprinting takes about 0.3 GB and one core per thread |
-| `PODBLOCK_WHISPER_URL` | the transcription service, e.g. `http://pod-block-whisper:9000`; when set, downloads without a timed transcript get captions (`whisper/README.md`) |
+| `PODBLOCK_WHISPER_URL` | the transcription service, e.g. `http://pod-block-whisper:9000`; when set, downloads without a timed transcript get captions (`whisper/README.md`). OpenRouter can be used instead, from the Account page |
+| `PODBLOCK_WHISPER_MODEL`, `PODBLOCK_WHISPER_KEY` | set the model when the address above is an OpenAI-compatible server's, up to `/v1`, rather than pod-block's own service; and its key, if it needs one |
 | `PODBLOCK_CAPTION_WORKERS` | captions jobs at once (default 1); set it to the transcription service's replicas |
 | `PODBLOCK_LLM` | the language model that reads captions for ads: `chatgpt`, `endpoint`, `codex` or `none`. Unset, it is `endpoint` once the two below are set, else `chatgpt`, which does nothing until the admin signs in (see [Ads found by reading](#ads-found-by-reading)) |
 | `PODBLOCK_LLM_URL`, `PODBLOCK_LLM_MODEL` | an OpenAI-compatible server's address, up to `/v1`, and the model to ask there. For `codex` and `chatgpt`, the model is optional; set, it overrides the one picked on the Account page |
@@ -277,8 +279,9 @@ Chapters and transcripts are moved to fit the cut
 
 ### Captions
 
-With `PODBLOCK_WHISPER_URL` set, an episode left with no timed transcript
-gets a `captions` job once it is cut (`podblock/app/captions.py`).
+With a transcriber, an episode left with no timed transcript gets a
+`captions` job once it is cut (`podblock/app/captions.py`). That is
+`PODBLOCK_WHISPER_URL`, or [OpenRouter](#captions-with-openrouter).
 
 - The job sends the download to the transcription service (`whisper/`) and
   saves what comes back as WebVTT, `rel="captions"`, among the episode's
@@ -300,6 +303,30 @@ gets a `captions` job once it is cut (`podblock/app/captions.py`).
   the captions (`podblock/app/speakers.py`), for `podblock speakers` to set
   beside the repeats. They letter the captions' voices, and don't go into
   the cuts yet.
+
+### Captions with OpenRouter
+
+The admin's Account page takes an [OpenRouter](https://openrouter.ai) API key,
+and captions are then made with a hosted Whisper
+(`podblock/app/openrouter.py`, `podblock/app/transcriber.py`).
+
+- **Which is used.** OpenRouter, once there is a key. Where
+  `PODBLOCK_WHISPER_URL` is set too, the card has a menu to go back to that
+  server and keep the key.
+- **The model.** Whisper Large V3 Turbo to begin with: the cheapest, and as
+  good at when words are said. The card lists OpenRouter's other Whispers.
+- **Who runs it.** OpenRouter passes the audio to another company. DeepInfra is
+  asked first: in tests with turbo it cost least and timed words best, where
+  others sometimes started a word with the music before it. OpenRouter picks
+  another if it is down or doesn't have the model.
+- **How it's sent.** In pieces of up to 5 minutes, split where it is quietest,
+  as the models have 60 seconds to answer. A busy answer is asked for again.
+- **Where the key is kept.** In `openrouter.json` in the data folder, which
+  only the app's user can read. Leave it out of backups others can read. Set a
+  limit on the key at OpenRouter to cap what it can spend.
+- **What it lacks.** Who speaks when: only pod-block's own service says.
+
+An OpenAI-compatible server (`PODBLOCK_WHISPER_MODEL`) is asked the same way.
 
 ### Intro and outro phrases
 
@@ -895,6 +922,7 @@ only looks at fingerprinted ones, so they don't affect it.
 | `GET /jobs`, `POST /jobs/{id}/cancel`, `POST /jobs/{id}/retry` | yes | job queue |
 | `GET /account`, `POST /account/password` | yes | change your own password |
 | `POST /chatgpt/start`, `GET /auth/callback`, `POST /chatgpt/finish` | admin; the callback no | sign in with ChatGPT: off to it, back from it, and back with the `address` pasted. The callback goes by the sign-in's secret `state` |
+| `POST /openrouter/connect`, `POST /openrouter/settings`, `POST /openrouter/disconnect` | admin | check and keep an OpenRouter `key`; the `model` for captions and whether to `use` it; forget the key |
 | `POST /chatgpt/model`, `POST /chatgpt/sign-out` | admin | the `model` to ask and its `effort`; sign out |
 | `GET /users`, `POST /users` | admin | list users; add one (`username`, `password`) |
 | `POST /users/{id}/password`, `POST /users/{id}/remove` | admin | new password; remove |

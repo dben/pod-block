@@ -24,9 +24,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
-import json
 import logging
-import os
 import secrets
 import time
 import uuid
@@ -36,7 +34,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 import requests
 
-from . import locks
+from . import locks, private_file
 
 log = logging.getLogger(__name__)
 
@@ -88,24 +86,11 @@ def _locked(data_dir: Path) -> AbstractContextManager[None]:
 
 
 def _read(data_dir: Path) -> dict:
-    try:
-        return json.loads(_file(data_dir).read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return {}
-    except ValueError:
-        log.error("%s can't be read; signing in to ChatGPT again makes a new one", _file(data_dir))
-        return {}
+    return private_file.read(_file(data_dir))
 
 
 def _write(data_dir: Path, kept: dict) -> None:
-    path = _file(data_dir)
-    tmp = path.with_name(path.name + ".part")
-    tmp.unlink(missing_ok=True)
-    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as f:
-        json.dump(kept, f)
-        f.flush()
-        os.fsync(f.fileno())  # a refresh token lost is a sign-in lost
-    tmp.replace(path)
+    private_file.write(_file(data_dir), kept)
 
 
 def connected(data_dir: Path) -> bool:

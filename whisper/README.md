@@ -87,6 +87,33 @@ With Docker, more than one container behind one network alias
 (`--network-alias pod-block-whisper`) works the same way: Docker's DNS hands
 out each one in turn.
 
+## Sharing one Whisper with other apps
+
+This service has a protocol of its own, which other apps don't speak. To run
+one Whisper for pod-block and, say, [Silo](https://github.com/Silo-Server/silo-server),
+run a server with OpenAI's transcription API in its place, such as
+[speaches](https://speaches.ai), and point both at it:
+
+```sh
+docker run -d --name whisper --network pods -v whisper-models:/home/ubuntu/.cache/huggingface/hub \
+  ghcr.io/speaches-ai/speaches:latest-cpu
+# once: speaches only uses models it has been told to fetch
+docker exec whisper curl -X POST localhost:8000/v1/models/deepdml/faster-whisper-large-v3-turbo-ct2
+```
+
+| pod-block | |
+| --- | --- |
+| `PODBLOCK_WHISPER_URL` | `http://whisper:8000/v1` |
+| `PODBLOCK_WHISPER_MODEL` | `deepdml/faster-whisper-large-v3-turbo-ct2` |
+
+In Silo, add it under AI Services as a speech-to-text provider, with the same
+address and model.
+
+- pod-block sends it up to 5 minutes at a time, so the other app waits for a
+  piece and not for a whole episode.
+- It doesn't say who speaks when. For that, keep this service.
+- `PODBLOCK_CAPTION_WORKERS` is best left at 1, unless it has cores to spare.
+
 ## Settings
 
 | Variable | Default | |

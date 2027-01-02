@@ -40,7 +40,7 @@ import json
 import sqlite3
 from dataclasses import dataclass, field
 
-from . import chapters, phrases
+from . import chapters, phrases, transcriber
 from .config import Settings
 from .db import transaction
 from .jobs import enqueue
@@ -153,8 +153,8 @@ def enabled(db: sqlite3.Connection, settings: Settings, podcast_id: int | None) 
     if row is None:
         return False
     if row["transcript_check"] is not None:
-        return bool(row["transcript_check"]) and bool(settings.whisper_url)
-    return bool(settings.whisper_url) and has_feed_transcripts(db, podcast_id)
+        return bool(row["transcript_check"]) and transcriber.ready(settings)
+    return transcriber.ready(settings) and has_feed_transcripts(db, podcast_id)
 
 
 def has_feed_transcripts(db: sqlite3.Connection, podcast_id: int | None) -> bool:

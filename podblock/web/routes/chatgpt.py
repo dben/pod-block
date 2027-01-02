@@ -7,7 +7,7 @@ import sqlite3
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from ...app import chatgpt, reading
+from ...app import chatgpt, reading, transcriber
 from ..deps import admin_user, get_db, wake_worker
 from ..templating import flash
 
@@ -107,4 +107,4 @@ def card(request: Request, user: sqlite3.Row) -> dict | None:
     return {**chatgpt.status(settings.data_dir, settings.llm_model), "here": here(request),
             "elsewhere": chatgpt.ELSEWHERE, "usage": chatgpt.USAGE, "fixed": settings.llm_model,
             "fixed_effort": settings.llm_effort, "effort_names": chatgpt.EFFORTS,
-            "transcriber": bool(settings.whisper_url)}
+            "transcriber": transcriber.ready(settings)}

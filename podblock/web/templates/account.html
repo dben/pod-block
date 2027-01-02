@@ -109,4 +109,48 @@
   {% endif %}
 </section>
 {% endif %}
+
+{% if openrouter %}
+<section class="card form-card" id="openrouter">
+  <h2>OpenRouter</h2>
+  {% if openrouter.connected %}
+  <p class="muted">Key{% if openrouter.label %} <strong>{{ openrouter.label }}</strong>{% endif %}.
+    <a href="{{ openrouter.keys }}" target="_blank" rel="noopener">Manage keys and limits</a></p>
+  <form class="stack-form" method="post" action="/openrouter/settings">
+    {% if openrouter.server %}
+    <label class="field">
+      <span>Make captions with</span>
+      <select class="input" name="use">
+        <option value="openrouter" {% if openrouter.captions %}selected{% endif %}>OpenRouter</option>
+        <option value="server" {% if not openrouter.captions %}selected{% endif %}>Your Whisper server</option>
+      </select>
+    </label>
+    {% endif %}
+    <label class="field">
+      <span>Captions model</span>
+      <select class="input" name="model">
+        {% for m in openrouter.models %}<option value="{{ m.slug }}" {% if m.slug == openrouter.model %}selected{% endif %}>{{ m.name }}{% if m.hour %} (from ${{ '%.3f'|format(m.hour) }} an hour){% endif %}</option>{% endfor %}
+      </select>
+    </label>
+    <p class="hint">Each episode's whole audio is sent to OpenRouter and the company running the model.</p>
+    <button class="btn btn-ghost btn-sm" type="submit">Save</button>
+  </form>
+  <form method="post" action="/openrouter/disconnect" data-confirm="Remove the OpenRouter key?{% if not openrouter.server %} New downloads get no captions until you add another.{% endif %}">
+    <button class="btn btn-ghost btn-sm" type="submit">Remove key</button>
+  </form>
+  {% else %}
+  <p class="muted">Makes captions with a hosted Whisper, from about 1 cent an hour of audio.
+    {%- if openrouter.server %} It's used in place of your Whisper server.{% endif %}</p>
+  <form class="stack-form" method="post" action="/openrouter/connect">
+    <label class="field">
+      <span>API key</span>
+      <input class="input" type="password" name="key" required maxlength="500" placeholder="sk-or-…" autocomplete="off">
+    </label>
+    <p class="hint">Make one on <a href="{{ openrouter.keys }}" target="_blank" rel="noopener">OpenRouter</a>. Each
+      episode's whole audio is sent to OpenRouter and the company running the model.</p>
+    <button class="btn btn-primary" type="submit">Connect</button>
+  </form>
+  {% endif %}
+</section>
+{% endif %}
 {% endblock %}

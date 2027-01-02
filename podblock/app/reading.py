@@ -35,7 +35,7 @@ import json
 import sqlite3
 import time
 
-from . import llm, missing
+from . import llm, missing, transcriber
 from .ads import KINDS, PROMO, SELF, Ad
 from .config import Settings
 from .db import setting, transaction
@@ -63,7 +63,7 @@ assert set(LABELS) == set(KINDS)
 
 def available(settings: Settings) -> bool:
     """Whether anything can be read: there is a model to ask, and the transcriber that makes what it reads."""
-    return bool(settings.whisper_url) and llm.ready(settings)
+    return transcriber.ready(settings) and llm.ready(settings)
 
 
 def _podcast(db: sqlite3.Connection, podcast_id: int | None) -> sqlite3.Row | None:
