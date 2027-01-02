@@ -22,12 +22,13 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from itertools import groupby
 from pathlib import Path
 
 import numpy as np
 
 from .fingerprint import Fingerprint, FingerprintConfig, frames_to_seconds
-from .matcher import MatchParams, find_runs, match_hashes
+from .matcher import MatchParams, find_runs, match_sorted
 
 SCHEMA_VERSION = "3"
 
@@ -214,7 +215,7 @@ class Store:
         if "by_hand" not in columns:  # stores made before podcasts had types of their own
             self._upgrade_to_podcast_types()
         self.config = self._settle_config(config)
-        self._index: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None
+        self._index: HashIndex | None = None
 
     @classmethod
     def on(cls, db: Connection, config: FingerprintConfig | None = None) -> Store:
@@ -506,6 +507,29 @@ class Store:
             (segment_id,),
         ).fetchall()
 
+    def matches_by_episode(self) -> Iterator[tuple[int, list[SegmentMatch]]]:
+        """Stream one episode at a time for library-wide maintenance."""
+        rows = self.db.execute(
+            "SELECT episode_id, segment_id, start, end, segment_start, hits FROM occurrences "
+            "ORDER BY episode_id, start, id")
+        for ep_id, group in groupby(rows, key=lambda r: r[0]):
+            yield ep_id, [SegmentMatch(*r[1:]) for r in group]
+
+    def split_candidates(self, minimum: float) -> Iterator[tuple[sqlite3.Row, list[sqlite3.Row]]]:
+        """Snapshot each batch before splitting changes occurrences and inserts more segments."""
+        segments = [r for r in self.segments() if r["source_end"] - r["source_start"] >= minimum]
+        for start in range(0, len(segments), 500):
+            batch = segments[start:start + 500]
+            ids = [r["id"] for r in batch]
+            rows = self.db.execute(
+                f"SELECT o.* FROM occurrences o JOIN episodes e ON e.id = o.episode_id "
+                f"WHERE o.segment_id IN ({', '.join('?' * len(ids))}) ORDER BY o.segment_id, e.pub_date, o.start",
+                ids).fetchall()
+            groups = {key: list(group) for key, group in groupby(rows, key=lambda r: r["segment_id"])}
+            for seg in batch:
+                if seg["id"] in groups:
+                    yield seg, groups[seg["id"]]
+
     def episodes_with_occurrences(self) -> list[int]:
         """Episodes with known block matches, including ones whose fingerprints are gone."""
         return [r[0] for r in self.db.execute("SELECT DISTINCT episode_id FROM occurrences ORDER BY episode_id")]
@@ -544,27 +568,24 @@ class Store:
 
     # --- matching -----------------------------------------------------------
 
-    def _load_index(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """Every block's hashes, block ids and times, kept in memory until blocks change."""
+    def _load_index(self) -> HashIndex:
+        """Keep hashes sorted, with ids and times in the same order, until blocks change."""
         if self._index is None:
-            rows = self.db.execute("SELECT id, hashes, times FROM segments").fetchall()
-            self._index = self._build_index(rows)
+            rows = self.db.execute("SELECT id, hashes, times FROM segments")
+            self._index = _sorted_index([(r["id"], np.frombuffer(r["hashes"], "<u4"),
+                                          np.frombuffer(r["times"], "<i4")) for r in rows])
         return self._index
 
-    @staticmethod
-    def _build_index(rows: list[sqlite3.Row]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        hashes = [np.frombuffer(r["hashes"], "<u4") for r in rows]
-        times = [np.frombuffer(r["times"], "<i4") for r in rows]
-        ids = np.repeat(np.array([r["id"] for r in rows], dtype=np.int64), [len(h) for h in hashes])
-        return (np.concatenate([np.zeros(0, "<u4"), *hashes]).astype(np.uint32), ids,
-                np.concatenate([np.zeros(0, "<i4"), *times]).astype(np.int64))
+    def discovery(self) -> Discovery:
+        return Discovery(self)
 
     def for_blocks(self, blocks: list[int]) -> Store:
         """A separate read view for a batch of scans against just these blocks."""
         view = Store.on(self.db, self.config)
         rows = self.db.execute("SELECT id, hashes, times FROM segments WHERE id IN "
-                               "(SELECT value FROM json_each(?))", (json.dumps(blocks),)).fetchall()
-        view._index = self._build_index(rows)
+                               "(SELECT value FROM json_each(?))", (json.dumps(blocks),))
+        view._index = _sorted_index([(r["id"], np.frombuffer(r["hashes"], "<u4"),
+                                      np.frombuffer(r["times"], "<i4")) for r in rows])
         return view
 
     def visible_segments(self, podcast_id: int | None, ignored: bool = False) -> np.ndarray:
@@ -590,28 +611,7 @@ class Store:
         if not everything:
             keep = np.isin(seg_ids, self.visible_segments(podcast_id, ignored))
             hashes, seg_ids, seg_times = hashes[keep], seg_ids[keep], seg_times[keep]
-        iq, iref = match_hashes(fp.hashes, hashes, params.max_hash_occurrences)
-        if len(iq) == 0:
-            return []
-        matched_seg = seg_ids[iref]
-        order = np.argsort(matched_seg, kind="stable")
-        matched_seg = matched_seg[order]
-        tq = fp.times[iq][order]
-        tref = seg_times[iref][order]
-
-        bounds = np.nonzero(np.diff(matched_seg))[0] + 1
-        starts = np.concatenate(([0], bounds))
-        ends = np.concatenate((bounds, [len(matched_seg)]))
-        found: list[SegmentMatch] = []
-        for s, e in zip(starts, ends, strict=True):
-            for run in find_runs(tq[s:e], tref[s:e], params):
-                found.append(SegmentMatch(
-                    segment_id=int(matched_seg[s]),
-                    start=frames_to_seconds(run.a_start),
-                    end=frames_to_seconds(run.a_end),
-                    segment_start=frames_to_seconds(run.b_start),
-                    hits=run.hits,
-                ))
+        found = _scan(fp, params, [(hashes, seg_ids, seg_times)])
         if heard:
             self.mark_heard({m.segment_id for m in found})
         return sorted(found, key=lambda m: m.start)
@@ -625,15 +625,7 @@ class Store:
 
     def uncovered(self, fp: Fingerprint, params: MatchParams) -> list[tuple[float, float]]:
         """Parts of `fp` (in seconds) that no stored block, of any podcast, already covers."""
-        covered = sorted((m.start, m.end) for m in self.scan(fp, params, everything=True))
-        gaps, cursor = [], 0.0
-        for start, end in covered:
-            if start > cursor:
-                gaps.append((cursor, start))
-            cursor = max(cursor, end)
-        if fp.duration > cursor:
-            gaps.append((cursor, fp.duration))
-        return gaps
+        return _uncovered(fp, params, [self._load_index()])
 
     # --- reports and clean-up ----------------------------------------------
 
@@ -654,3 +646,81 @@ class Store:
 
 def _pack(values: np.ndarray, dtype: str) -> bytes:
     return np.ascontiguousarray(values, dtype=dtype).tobytes()
+
+
+# Hashes, segment ids and anchor times in stable hash order.
+HashIndex = tuple[np.ndarray, np.ndarray, np.ndarray]
+
+
+def _sorted_index(parts: list[tuple[int, np.ndarray, np.ndarray]]) -> HashIndex:
+    if not parts:
+        return np.empty(0, np.uint32), np.empty(0, np.int64), np.empty(0, np.int32)
+    hashes = np.concatenate([h for _, h, _ in parts])
+    ids = np.repeat(np.array([i for i, _, _ in parts], dtype=np.int64), [len(h) for _, h, _ in parts])
+    times = np.concatenate([t for _, _, t in parts])
+    order = np.argsort(hashes, kind="stable")
+    return hashes[order], ids[order], times[order]
+
+
+class Discovery:
+    """An append-only discovery pass. New blocks participate in the very next lookup."""
+
+    def __init__(self, store: Store):
+        self.store = store
+        self.base = store._load_index()
+        self.pending: list[tuple[int, np.ndarray, np.ndarray]] = []
+        self.delta: HashIndex | None = None
+
+    def add(self, fp: Fingerprint, episode_id: int, start: float, end: float) -> None:
+        block = self.store.add_segment(fp, episode_id, start, end)
+        self.pending.append((block, fp.hashes, fp.times))
+        self.delta = None
+
+    def uncovered(self, fp: Fingerprint, params: MatchParams) -> list[tuple[float, float]]:
+        indexes = [self.base]
+        if self.pending:
+            if self.delta is None:
+                self.delta = _sorted_index(self.pending)
+            indexes.append(self.delta)
+        return _uncovered(fp, params, indexes)
+
+
+def _uncovered(fp: Fingerprint, params: MatchParams, indexes: list[HashIndex]) -> list[tuple[float, float]]:
+    covered = sorted((m.start, m.end) for m in _scan(fp, params, indexes))
+    gaps, cursor = [], 0.0
+    for start, end in covered:
+        if start > cursor:
+            gaps.append((cursor, start))
+        cursor = max(cursor, end)
+    if fp.duration > cursor:
+        gaps.append((cursor, fp.duration))
+    return gaps
+
+
+def _scan(fp: Fingerprint, params: MatchParams, indexes: list[HashIndex]) -> list[SegmentMatch]:
+    if not len(fp.hashes) or not any(len(idx[0]) for idx in indexes):
+        return []
+    pairs = match_sorted(fp.hashes, [idx[0] for idx in indexes], params.max_hash_occurrences)
+    found: list[SegmentMatch] = []
+    for (_, seg_ids, seg_times), (iq, iref) in zip(indexes, pairs, strict=True):
+        if not len(iq):
+            continue
+        matched_seg = seg_ids[iref]
+        order = np.argsort(matched_seg, kind="stable")
+        matched_seg = matched_seg[order]
+        tq = fp.times[iq][order]
+        tref = seg_times[iref][order]
+
+        bounds = np.nonzero(np.diff(matched_seg))[0] + 1
+        starts = np.concatenate(([0], bounds))
+        ends = np.concatenate((bounds, [len(matched_seg)]))
+        for s, e in zip(starts, ends, strict=True):
+            for run in find_runs(tq[s:e], tref[s:e], params):
+                found.append(SegmentMatch(
+                    segment_id=int(matched_seg[s]),
+                    start=frames_to_seconds(run.a_start),
+                    end=frames_to_seconds(run.a_end),
+                    segment_start=frames_to_seconds(run.b_start),
+                    hits=run.hits,
+                ))
+    return found

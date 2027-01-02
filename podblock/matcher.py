@@ -52,15 +52,28 @@ def match_hashes(
         return np.zeros(0, np.int64), np.zeros(0, np.int64)
 
     order_b = np.argsort(h_b, kind="stable")
-    sorted_b = h_b[order_b]
-    lo = np.searchsorted(sorted_b, h_a, side="left")
-    hi = np.searchsorted(sorted_b, h_a, side="right")
-    counts = hi - lo
+    [(ia, ib)] = match_sorted(h_a, [h_b[order_b]], max_occurrences)
+    return ia, order_b[ib]
 
-    # Drop hashes that are too common on either side; they carry no information
-    # and blow up the number of pairs.
-    uniq_a, inv_a, count_a = np.unique(h_a, return_inverse=True, return_counts=True)
-    keep = (counts > 0) & (counts <= max_occurrences) & (count_a[inv_a] <= max_occurrences)
+
+def match_sorted(query: np.ndarray, references: list[np.ndarray],
+                 max_occurrences: int) -> list[tuple[np.ndarray, np.ndarray]]:
+    """Match sorted reference arrays as one library, returning index pairs per array."""
+    ranges = []
+    total = np.zeros(len(query), dtype=np.int64)
+    for ref in references:
+        lo = np.searchsorted(ref, query, side="left")
+        counts = np.searchsorted(ref, query, side="right") - lo
+        ranges.append((lo, counts))
+        total += counts
+
+    # A hash split across old and newly discovered blocks must still obey the same cap.
+    _, inverse, frequency = np.unique(query, return_inverse=True, return_counts=True)
+    keep = (total <= max_occurrences) & (frequency[inverse] <= max_occurrences)
+    return [_expand(lo, counts, keep & (counts > 0)) for lo, counts in ranges]
+
+
+def _expand(lo: np.ndarray, counts: np.ndarray, keep: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     ia = np.nonzero(keep)[0]
     counts = counts[ia]
     total = int(counts.sum())
@@ -70,7 +83,7 @@ def match_hashes(
     rep_a = np.repeat(ia, counts)
     starts = np.repeat(lo[ia], counts)
     within = np.arange(total) - np.repeat(np.cumsum(counts) - counts, counts)
-    return rep_a, order_b[starts + within]
+    return rep_a, starts + within
 
 
 def find_runs(t_a: np.ndarray, t_b: np.ndarray, params: MatchParams) -> list[Run]:

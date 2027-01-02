@@ -179,8 +179,16 @@ in publish date. People hop around a back catalogue, and the ads that ran
 when an episode came out sit in its neighbours, so the newest episodes
 aren't always the right ones. It is also compared with the closest episode
 of each other show, if published within 14 days, to catch network ads.
-Only those episodes are rescanned afterwards, so a request costs the same
-however big the store grows.
+When new blocks are found, the episodes in those comparisons are rescanned.
+Otherwise only the requested episodes are rescanned. The number of comparisons
+can grow with the number of shows. Each job caches up to eight episode
+fingerprints, evicting the least recently used one when it needs room.
+
+The detector sorts the stored blocks' hashes once and reuses that order across
+lookups. During discovery it searches newly added blocks separately so it can
+recognise a repeat immediately without sorting the whole library again. It
+counts hits for each hash across both sets before discarding common hashes.
+The next scan after discovery rebuilds the index if blocks were added.
 
 ## Size and speed
 

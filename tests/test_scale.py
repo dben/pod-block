@@ -3,8 +3,11 @@ import sqlite3
 import time
 
 import numpy as np
+import pytest
 
+from podblock import pipeline
 from podblock.fingerprint import Fingerprint, FingerprintConfig
+from podblock.matcher import MatchParams
 from podblock.pipeline import comparison_set, prune, split_segments
 from podblock.store import BUMPER_IN, INTRO, SegmentMatch, Store
 
@@ -131,3 +134,87 @@ def test_schema_2_stores_are_upgraded(tmp_path):
     seg = store.segment(7)
     assert (seg["label"], seg["type"], seg["type_manual"], seg["last_seen"]) == ("jingle", "intro", 1, 1.0)
     assert "segment_hashes" not in {r[0] for r in store.db.execute("SELECT name FROM sqlite_master")}
+
+
+def test_discovery_counts_old_and_new_hashes_together(tmp_path):
+    store = Store(tmp_path / "db.sqlite")
+    ep = store.upsert_episode("source")
+    first, second = tones(1), tones(2)
+    params = MatchParams(max_hash_occurrences=1)
+    store.add_segment(first, ep, 0, 20)
+    queries = []
+    store.db.set_trace_callback(queries.append)
+    discovery = store.discovery()
+    assert discovery.uncovered(first, params) != [(0, 20)]
+    discovery.add(second, ep, 20, 40)
+    assert discovery.uncovered(second, params) != [(0, 20)]
+    discovery.add(first, ep, 40, 60)
+    assert discovery.uncovered(first, params) == [(0, 20)]
+    assert sum("SELECT id, hashes, times FROM segments" in q for q in queries) == 1
+    for fp in (first, second):
+        assert discovery.uncovered(fp, params) == store.uncovered(fp, params)
+
+
+def test_visibility_applies_before_hash_limit(tmp_path):
+    store = Store(tmp_path / "db.sqlite")
+    show = store.podcast_id("show", "http://show")
+    fp = tones(4)
+    store.add_segment(fp, None, 0, 20)
+    local = store.add_segment(fp, None, 0, 20, podcast_id=show)
+    params = MatchParams(max_hash_occurrences=1)
+    assert not store.scan(fp, params)
+    store.set_type(local, INTRO)
+    assert store.scan(fp, params)
+    assert not store.scan(fp, params, podcast_id=show)
+    store.delete_segment(local)
+    assert store.scan(fp, params, podcast_id=show)
+
+
+def test_maintenance_batches_reads_and_skips_short_blocks(tmp_path):
+    store = Store(tmp_path / "db.sqlite")
+    ep = store.upsert_episode("source")
+    for length in (5, 8, 10, 15, 19):
+        store.add_segment(tones(length), ep, 0, length)
+    queries = []
+    store.db.set_trace_callback(queries.append)
+    assert split_segments(store) == 0
+    assert not any("FROM occurrences" in q for q in queries)
+    for i in range(12):
+        block = store.add_segment(tones(i), ep, 0, 20)
+        store.add_occurrences([(ep, SegmentMatch(block, 0, 20, 0, 20))])
+    queries.clear()
+    assert split_segments(store) == 0
+    assert list(store.matches_by_episode()) == [(ep, store.occurrences_for_episode(ep))]
+    assert sum("FROM occurrences" in q for q in queries) == 3  # split, stream, reference
+
+
+def test_cache_evicts_least_recent_and_reuses_report_loudness(tmp_path, monkeypatch):
+    store = Store(tmp_path / "db.sqlite")
+    reads = []
+    fp = tones(3)
+    fp.loudness = np.zeros(600, dtype=np.float16)
+
+    def read(store, episode_id):
+        reads.append(episode_id)
+        return fp
+
+    monkeypatch.setattr(pipeline, "load_fingerprint", read)
+    cache = pipeline.FingerprintCache(store, capacity=2)
+    ids = [store.upsert_episode(str(i), duration=20) for i in range(3)]
+    a, b, c = ids
+    for ep in (a, b, a, c, a, b):
+        cache.load(ep)
+    pipeline.episode_report(store, a, MatchParams(), outro_bed=True, fp=cache.load(a))
+    assert reads == [a, b, c, b]
+
+
+def test_failed_lazy_load_leaves_pairs_for_retry(tmp_path):
+    store = Store(tmp_path / "db.sqlite")
+    path = tmp_path / "first.npz"
+    tones(1).save(path)
+    a = store.upsert_episode("first", fingerprint_path=str(path))
+    b = store.upsert_episode("missing", fingerprint_path=str(tmp_path / "missing.npz"))
+    with pytest.raises(FileNotFoundError):
+        pipeline.find_common_blocks(store, [a, b], MatchParams())
+    assert not store.was_compared(a, a)
+    assert not store.was_compared(a, b)
