@@ -740,3 +740,16 @@ def test_which_model_is_set_by_the_environment(tmp_path, monkeypatch):
 
 def test_every_kind_of_ad_has_a_name():
     assert set(reading.LABELS) == set(ads.KINDS)
+
+
+def test_recut_keeps_published_audio_and_respects_retry_time(env):
+    env.turn_on()
+    env.model.says = [llm.ModelError("offline"), answer()]
+    env.process()
+    deadline = env.ep()["ads_next_at"]
+    jobs.enqueue(env.db, "process", [env.id], None, skip_ready=False, payload='{"recut": true}')
+    assert env.feeds() == [["ep-1"]] * 4
+    assert private_feeds.ready_episode(env.db, private_feeds.media.key(env.ep()["guid"]))
+    env.run()
+    assert len(env.model.asked) == 1 and env.ep()["ads_next_at"] == deadline
+    assert ad_job.due(env.db, env.settings, now=deadline + 1) == [env.id]

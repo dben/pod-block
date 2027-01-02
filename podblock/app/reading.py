@@ -230,13 +230,16 @@ def last_job(db: sqlite3.Connection, episode_id: int, kinds: tuple[str, ...]) ->
                       (*kinds, episode_id)).fetchone()
 
 
-def queue(db: sqlite3.Connection, settings: Settings, episode_ids: list[int], user_id: int | None) -> list[int]:
+def queue(db: sqlite3.Connection, settings: Settings, episode_ids: list[int], user_id: int | None,
+          *, now: float | None = None) -> list[int]:
     """Queue an `ads` job for each of these that waits to be read and has the captions for it, unless one is
     queued already. Returns those. While the model's limit is reached, they wait for that instead."""
+    now = time.time() if now is None else now
     queued = []
     for ep_id in dict.fromkeys(episode_ids):
         ep = db.execute("SELECT * FROM episodes WHERE id = ?", (ep_id,)).fetchone()
-        if (ep is None or ep["ads_check"] != WAITING or not missing.heard(ep)
+        if (ep is None or ep["ads_check"] != WAITING or (ep["ads_next_at"] or 0) > now
+                or not missing.heard(ep)
                 or not enabled(db, settings, ep["podcast_id"])):
             continue
         if until := paused(db):
