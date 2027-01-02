@@ -59,14 +59,14 @@
     <label class="field">
       <span>Model</span>
       <select class="input" name="model">
-        {% for m in chatgpt.models %}<option value="{{ m.slug }}" {% if m.slug == chatgpt.model %}selected{% endif %}>{{ m.name }}</option>{% endfor %}
+        {% for m in chatgpt.models %}<option value="{{ m.slug }}" data-efforts="{{ m.efforts|join(' ') }}" {% if m.slug == chatgpt.model %}selected{% endif %}>{{ m.name }}</option>{% endfor %}
       </select>
     </label>
     {% endif %}
     {% if not chatgpt.fixed_effort %}
     <label class="field">
       <span>Reasoning</span>
-      <select class="input" name="effort">
+      <select class="input" name="effort" data-names="{{ chatgpt.effort_names|tojson|forceescape }}">
         {% for e in chatgpt.efforts %}<option value="{{ e }}" {% if e == chatgpt.effort %}selected{% endif %}>{{ chatgpt.effort_names[e] }}</option>{% endfor %}
       </select>
     </label>

@@ -203,6 +203,23 @@
     update();
   });
 
+  // ---- the reasoning levels of the ChatGPT model picked -----------------------
+  // Each model has its own. The level picked stays if the new model has it, and comes back
+  // with a model that does; else it's low, as the server has it (chatgpt.status).
+
+  const effort = document.querySelector("select[name=effort][data-names]");
+  const model = effort?.form.elements.model;
+  if (model) {
+    const names = JSON.parse(effort.dataset.names);
+    let picked = effort.value;
+    effort.addEventListener("change", () => { picked = effort.value; });
+    model.addEventListener("change", () => {
+      const levels = model.selectedOptions[0].dataset.efforts.split(" ");
+      effort.replaceChildren(...levels.map((level) => new Option(names[level], level)));
+      effort.value = [picked, "low", levels[0]].find((level) => levels.includes(level));
+    });
+  }
+
   // ---- play the original from a section ---------------------------------------
 
   document.addEventListener("click", (e) => {

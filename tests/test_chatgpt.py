@@ -151,8 +151,8 @@ def test_signing_in_registers_once_and_keeps_the_tokens_in_a_file_of_its_own(ope
     assert PLAN in first["scope"] and first["resource"] == chatgpt.API
     found = chatgpt.status(tmp_path)
     assert found == {"signed_in": True, "ended": False, "email": "user-1@example.com", "model": LUNA,
-                     "models": [{"slug": "big", "name": "Big", "efforts": []},
-                                {"slug": LUNA, "name": "Luna", "efforts": []}],
+                     "models": [{"slug": "big", "name": "Big", "efforts": ["low", "medium", "high"]},
+                                {"slug": LUNA, "name": "Luna", "efforts": ["low", "medium", "high"]}],
                      "efforts": ["low", "medium", "high"], "effort": "low", "problem": None}
     assert chatgpt.access_token(tmp_path) == "access-1"
     if os.name == "posix":
@@ -406,7 +406,7 @@ def test_signing_in_from_another_computer_takes_the_address_pasted(openai, site)
     assert not any(s in page for s in SECRETS)
 
     admin.post("/chatgpt/model", data={"model": "big"})
-    assert '<option value="big" selected>' in admin.get("/account").text
+    assert '<option value="big" data-efforts="low medium high" selected>' in admin.get("/account").text
     admin.post("/chatgpt/model", data={"model": "secret"})
     assert chatgpt.status(site.settings.data_dir)["model"] == "big"
     admin.post("/chatgpt/sign-out")
@@ -419,6 +419,8 @@ def test_the_reasoning_level_is_picked_on_the_account_page(openai, site):
     admin = site.client()
     page = admin.get("/account").text
     assert '<option value="low" selected>Low' in page and '<option value="high" >High' in page
+    assert 'value="big" data-efforts="low xhigh"' in page  # for the script that swaps them with the model
+    assert f'value="{LUNA}" data-efforts="low medium high" selected' in page
 
     admin.post("/chatgpt/model", data={"model": LUNA, "effort": "high"})
     assert '<option value="high" selected>High' in admin.get("/account").text

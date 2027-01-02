@@ -121,11 +121,12 @@ def status(data_dir: Path, model: str | None = None) -> dict:
     those the model has, and `effort` the one to use: `model`'s, if given, in place of the one picked."""
     kept = _read(data_dir)
     model = model or kept.get("model")
-    efforts = next((m.get("efforts") for m in kept.get("models") or [] if m["slug"] == model), None) or USUAL_EFFORTS
+    models = [{**m, "efforts": m.get("efforts") or USUAL_EFFORTS} for m in kept.get("models") or []]
+    efforts = next((m["efforts"] for m in models if m["slug"] == model), USUAL_EFFORTS)
     effort = next((e for e in (kept.get("effort"), EFFORT) if e in efforts), efforts[0])
     return {"signed_in": bool(kept.get("tokens")), "ended": bool(kept.get("ended")),
             "email": (kept.get("account") or {}).get("email"), "model": model,
-            "models": kept.get("models") or [], "efforts": efforts, "effort": effort, "problem": kept.get("problem")}
+            "models": models, "efforts": efforts, "effort": effort, "problem": kept.get("problem")}
 
 
 # ---- signing in ------------------------------------------------------------------------
