@@ -191,12 +191,16 @@ between slashes for a regular expression. Phrases need a transcript: the feed's 
 
 ### 7. Captions (optional)
 
-Run the transcription service from [`whisper/`](whisper/) beside pod-block
-and set `PODBLOCK_WHISPER_URL`. Downloads whose feed has no timed
-transcript then get captions, made on the CPU. They show under the
-episode's player, as a feed's own timed transcript does, and go into your
-private feed, timed to the cut audio.
-With speakers turned on, each line is lettered by who says it.
+Downloads whose feed has no timed transcript can get captions, made by a
+Whisper. They show under the episode's player, as a feed's own timed
+transcript does, and go into your private feed, timed to the cut audio. Pick
+one:
+
+| | Set up | |
+| --- | --- | --- |
+| **pod-block's own** | run [`whisper/`](whisper/), set `PODBLOCK_WHISPER_URL` | On your CPU. Can letter each line by who says it. |
+| **OpenRouter** | paste an API key into the Account page, as the admin | Hosted: from about 1 cent an hour of audio. Each episode's whole audio leaves your server. |
+| **A Whisper you already run** | set `PODBLOCK_WHISPER_URL` and `PODBLOCK_WHISPER_MODEL` | Any server with OpenAI's transcription API, such as [speaches](https://speaches.ai). Other apps can share it: see [`whisper/README.md`](whisper/README.md#sharing-one-whisper-with-other-apps). |
 
 An app can fetch a new episode before its captions are made. **Keep new
 episodes out of the feeds until their captions are done**, in a show's

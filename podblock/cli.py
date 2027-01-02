@@ -276,8 +276,10 @@ def cmd_speakers(args, store: Store, paths: Paths) -> None:
         url = (args.whisper or os.environ.get("PODBLOCK_WHISPER_URL") or "").rstrip("/")
         audio = next((Path(p) for p in (ep.get("original_path"), ep.get("audio_path")) if p and Path(p).exists()),
                      None)
+        if not args.whisper and os.environ.get("PODBLOCK_WHISPER_MODEL"):
+            url = ""  # an OpenAI-compatible server, which can't say who speaks when
         if not url:
-            sys.exit("No speakers saved for it; give --whisper URL (or set PODBLOCK_WHISPER_URL) to ask the service.")
+            sys.exit("No speakers saved for it; give --whisper URL to ask pod-block's own service (whisper/).")
         if audio is None:
             sys.exit("No speakers saved for it, and its audio is gone; download it again.")
 

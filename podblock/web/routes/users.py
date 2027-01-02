@@ -10,7 +10,7 @@ from fastapi.responses import RedirectResponse, Response
 from ...app import accounts
 from ..deps import admin_user, current_user, get_db, start_session
 from ..templating import flash, page
-from . import chatgpt
+from . import chatgpt, openrouter
 
 router = APIRouter()
 
@@ -18,7 +18,7 @@ router = APIRouter()
 @router.get("/account")
 def account(request: Request, user=Depends(current_user)) -> Response:
     return page(request, "account.html", title="Account", nav="account", user=user,
-                chatgpt=chatgpt.card(request, user))
+                chatgpt=chatgpt.card(request, user), openrouter=openrouter.card(request, user))
 
 
 @router.post("/account/password")

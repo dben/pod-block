@@ -48,7 +48,7 @@ def test_a_caption_ends_at_a_sentence_a_pause_or_two_lines():
 
 def test_webvtt_escapes_what_would_read_as_markup():
     assert captions.webvtt([(1, 2.5, "A <b> & C")]) == (
-        "WEBVTT\n\nNOTE Made by pod-block with faster-whisper.\n\n00:00:01.000 --> 00:00:02.500\nA &lt;b&gt; &amp; C\n")
+        "WEBVTT\n\nNOTE Made by pod-block with Whisper.\n\n00:00:01.000 --> 00:00:02.500\nA &lt;b&gt; &amp; C\n")
 
 
 # ---- the job, against the real service with a stand-in for the model ----------------------
