@@ -3,7 +3,7 @@
 `Background` is that work: one thread refreshes feeds when they are due and
 cleans up old downloads, `workers` threads take jobs from the queue, and
 `caption_workers` more take `captions` jobs, which mostly wait on the
-transcription service. One more takes `ads` jobs, which wait on a language
+transcriber. One more takes `ads` jobs, which wait on a language
 model; it asks about one episode at a time.
 
 It runs in a process of its own, `podblock worker` (`run_worker`), which the
@@ -27,7 +27,7 @@ import sys
 import threading
 import time
 
-from . import ad_job, captions, following, jobs, locks, processing, reading, retention, timings
+from . import ad_job, captions, following, jobs, locks, processing, reading, retention, timings, transcriber
 from .config import Settings
 from .db import connect, prepare
 from .states import CANCELLED, DONE, FAILED
@@ -133,6 +133,7 @@ class Background:
                     retention.expire_due(db)
                     retention.prune_store(db)
                     timings.prune(db)
+                    transcriber.prune(self.settings.data_dir)
                 finally:
                     db.close()
             except Exception:  # keep going; the next tick may well work

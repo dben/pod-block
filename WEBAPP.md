@@ -18,6 +18,7 @@ detector, and `CLI.md` the command line.
   - [Chapters and transcripts](#chapters-and-transcripts)
   - [Captions](#captions)
   - [Captions with OpenRouter](#captions-with-openrouter)
+  - [A Whisper of your own](#a-whisper-of-your-own)
   - [Intro and outro phrases](#intro-and-outro-phrases)
   - [Missing from the transcript](#missing-from-the-transcript)
   - [Ads found by reading](#ads-found-by-reading)
@@ -58,9 +59,9 @@ Others:
 | `PODBLOCK_SECURE_COOKIES` | `true` to send the session cookie over HTTPS only; set it behind TLS |
 | `PODBLOCK_PUBLIC_URL` | base URL for links in the private feed, e.g. `https://pods.example.com`; falls back to the address the request came to |
 | `PODBLOCK_WORKERS` | threads running jobs (default 1). Fingerprinting takes about 0.3 GB and one core per thread |
-| `PODBLOCK_WHISPER_URL` | the transcription service, e.g. `http://pod-block-whisper:9000`; when set, downloads without a timed transcript get captions (`whisper/README.md`). OpenRouter can be used instead, from the Account page |
-| `PODBLOCK_WHISPER_MODEL`, `PODBLOCK_WHISPER_KEY` | set the model when the address above is an OpenAI-compatible server's, up to `/v1`, rather than pod-block's own service; and its key, if it needs one |
-| `PODBLOCK_CAPTION_WORKERS` | captions jobs at once (default 1); set it to the transcription service's replicas |
+| `PODBLOCK_WHISPER_URL`, `PODBLOCK_WHISPER_MODEL` | an OpenAI-compatible server's address, up to `/v1`, and the Whisper to ask it for; with both, downloads without a timed transcript get captions (see [A Whisper of your own](#a-whisper-of-your-own)). OpenRouter can be used instead, from the Account page |
+| `PODBLOCK_WHISPER_KEY` | its key, if it needs one |
+| `PODBLOCK_CAPTION_WORKERS` | captions jobs at once (default 1) |
 | `PODBLOCK_LLM` | the language model that reads captions for ads: `chatgpt`, `endpoint`, `codex` or `none`. Unset, it is `endpoint` once the two below are set, else `chatgpt`, which does nothing until the admin signs in (see [Ads found by reading](#ads-found-by-reading)) |
 | `PODBLOCK_LLM_URL`, `PODBLOCK_LLM_MODEL` | an OpenAI-compatible server's address, up to `/v1`, and the model to ask there. For `codex` and `chatgpt`, the model is optional; set, it overrides the one picked on the Account page |
 | `PODBLOCK_LLM_KEY` | its key, if it needs one |
@@ -188,13 +189,10 @@ on Kubernetes, with backups and upgrades, see `deployment/README.md`.
   show notes beside it (below it on a phone). The timeline runs across the
   full width below.
 - **Captions under the player.** An episode with a timed transcript (its
-  feed's, or captions from the transcription service) shows it under the
+  feed's, or captions pod-block made) shows it under the
   player as it plays, moved to fit the cut: the line being said, and the
   one before it, dimmed. Each line names who says it when the transcript
-  does. Captions from the transcription service letter the voices it found
-  by how much each talks (A: most, often the host); the feeds' captions
-  leave them out. The Captions button hides them, and the browser
-  remembers that.
+  does. The Captions button hides them, and the browser remembers that.
 - **Transcript card.** Below the timeline, folded. Opening it loads the
   same captions in paragraphs by voice; on a ready episode each
   paragraph's time plays from there.
@@ -281,15 +279,19 @@ Chapters and transcripts are moved to fit the cut
 
 With a transcriber, an episode left with no timed transcript gets a
 `captions` job once it is cut (`podblock/app/captions.py`). That is
-`PODBLOCK_WHISPER_URL`, or [OpenRouter](#captions-with-openrouter).
+[OpenRouter](#captions-with-openrouter), or
+[a Whisper of your own](#a-whisper-of-your-own).
 
-- The job sends the download to the transcription service (`whisper/`) and
-  saves what comes back as WebVTT, `rel="captions"`, among the episode's
+- The job sends the download in pieces of up to 5 minutes, split where it is
+  quietest (`podblock/app/transcriber.py`), and asks a busy transcriber again.
+- Each piece's answer is kept under `caption-pieces` in the data folder until
+  the episode's captions are saved. A job cut short by a restart carries on
+  from the piece it was on, and so does Retry after a failure, for a week.
+- What comes back is saved as WebVTT, `rel="captions"`, among the episode's
   transcripts, so it is shifted and served like a feed's own.
 - It names its episode in its payload rather than holding it, so the
   episode stays ready and editable meanwhile. Captions jobs take worker
-  threads of their own (`PODBLOCK_CAPTION_WORKERS`, one per transcription
-  replica).
+  threads of their own (`PODBLOCK_CAPTION_WORKERS`).
 - "Keep new episodes out of the feeds until their captions are done" (off by
   default, in a show's settings) holds each new episode from its first cut
   until its captions are made, and until any cut they bring about is. Captions
@@ -299,10 +301,6 @@ With a transcriber, an episode left with no timed transcript gets a
   for captions.
 - Each word's time is saved beside the captions too, for intro and outro
   phrases.
-- When the service has speakers on, the turns it finds are saved beside
-  the captions (`podblock/app/speakers.py`), for `podblock speakers` to set
-  beside the repeats. They letter the captions' voices, and don't go into
-  the cuts yet.
 
 ### Captions with OpenRouter
 
@@ -319,14 +317,34 @@ and captions are then made with a hosted Whisper
   asked first: in tests with turbo it cost least and timed words best, where
   others sometimes started a word with the music before it. OpenRouter picks
   another if it is down or doesn't have the model.
-- **How it's sent.** In pieces of up to 5 minutes, split where it is quietest,
-  as the models have 60 seconds to answer. A busy answer is asked for again.
 - **Where the key is kept.** In `openrouter.json` in the data folder, which
   only the app's user can read. Leave it out of backups others can read. Set a
   limit on the key at OpenRouter to cap what it can spend.
-- **What it lacks.** Who speaks when: only pod-block's own service says.
 
-An OpenAI-compatible server (`PODBLOCK_WHISPER_MODEL`) is asked the same way.
+### A Whisper of your own
+
+Any server with OpenAI's transcription API will do, such as
+[speaches](https://speaches.ai), and other apps can use the same one.
+
+```sh
+docker run -d --name whisper --network pods -v whisper-models:/home/ubuntu/.cache/huggingface/hub \
+  ghcr.io/speaches-ai/speaches:latest-cpu
+# once: speaches only uses models it has been told to fetch
+docker exec whisper curl -X POST localhost:8000/v1/models/deepdml/faster-whisper-large-v3-turbo-ct2
+```
+
+| pod-block | |
+| --- | --- |
+| `PODBLOCK_WHISPER_URL` | `http://whisper:8000/v1` |
+| `PODBLOCK_WHISPER_MODEL` | `deepdml/faster-whisper-large-v3-turbo-ct2` |
+
+To share it with [Silo](https://github.com/Silo-Server/silo-server), add it
+there under AI Services as a speech-to-text provider, with the same address
+and model.
+
+- It is sent up to 5 minutes at a time, so another app waits for a piece and
+  not for a whole episode.
+- Leave `PODBLOCK_CAPTION_WORKERS` at 1, unless it has cores to spare.
 
 ### Intro and outro phrases
 
@@ -575,8 +593,7 @@ A grab is a user getting an episode (`podblock/app/grabs.py`, table
   transcripts (and the next download looks for chapters and transcripts
   again). The episode's metadata, report, hand-cut sections and the ads found
   by reading stay.
-  Captions from the transcription service stay a year longer, with their
-  word times and speakers, so the next download doesn't need transcribing
+  Captions pod-block made stay a year longer, with their word times, so the next download doesn't need transcribing
   again. The episode shows as "Cleaned up" with the date and leaves the
   private feed, unless the show keeps cleaned-up episodes in the feed (see
   [On demand](#on-demand)).
@@ -614,7 +631,7 @@ A grab is a user getting an episode (`podblock/app/grabs.py`, table
 
 With "Leave cleaned-up episodes in the feed" on in a show's settings
 (`podcasts.on_demand`), its cleaned-up episodes stay in private feeds and
-the omni feed while they still have captions from the transcription service
+the omni feed while they still have captions pod-block made
 (a year after clean-up). Their items carry the last cut's length and
 duration, with no chapters or transcripts until they're cut again.
 
@@ -694,8 +711,8 @@ podcast.
     Episodes being processed are left alone.
   - Reprocess in the selection bar downloads and cuts the selected again.
   - With a transcriber set, Transcribe queues captions for the selected even
-    if they have a transcript: the new captions, with speakers when the
-    service finds them, replace it, the feed's included, and its files go.
+    if they have a transcript: the new captions replace it, the feed's
+    included, and its files go.
 - **Timings** (`/timings`, admin, linked from Jobs). Each job times its steps
   (`podblock/timing.py`, saved by `podblock/app/timings.py` into the
   `timings` table, kept 90 days):
@@ -703,16 +720,14 @@ podcast.
     fingerprints, comparing pairs, storing new blocks, rescans, splitting
     and dropping blocks, bumpers, reports, and the wait for another job's
     repeats), cut and waveform;
-  - for captions: sending the audio, waiting for a free transcriber,
-    transcribing, and who speaks when;
+  - for captions: transcribing;
   - for reading: asking the model, with the tokens used.
 
   Only steps that finish are kept, and only a job that finishes gets a row
   for the whole of it. Re-cuts are saved as kind `recut`. The page sums them
   up per kind of job over 7, 30 or 90 days (runs, median, slowest 10%, time
   per hour of audio, total) and lists the latest jobs step by step;
-  `/timings.csv` has every row. The transcription service also logs each
-  episode's times.
+  `/timings.csv` has every row.
 
 ## Design
 
@@ -1022,6 +1037,4 @@ Grouped by where they'd land. Each is still to do.
   with it.
 - Postgres, and the worker as its own Deployment, so the web side can run
   more than one replica.
-- An OpenVINO backend for the transcription service, for Intel iGPUs
-  (`whisper/README.md`).
 - A Helm chart, if the kustomize example isn't enough.

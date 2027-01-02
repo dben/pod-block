@@ -28,6 +28,7 @@ from podblock.app import (
     processing,
     reading,
     retention,
+    transcriber,
     worker,
 )
 from podblock.app.ads import Ad
@@ -42,7 +43,7 @@ LINES = 9  # said in it: one every ten seconds, each four seconds long
 
 def heard(says="word"):
     """What the transcriber makes of an episode: line n starts at (n - 1) * 10 + 1 seconds."""
-    return {"language": "en", "duration": LENGTH, "speakers": None, "options": None, "segments": [
+    return {"language": "en", "duration": LENGTH, "segments": [
         {"words": [[n * 10 + 1 + i, n * 10 + 1.9 + i, f" {says}{n}{w}"] for i, w in enumerate("abcd")]}
         for n in range(LINES)]}
 
@@ -81,12 +82,13 @@ class Env:
         monkeypatch.setattr(processing, "COMPARE_WITH", 1)  # one episode at a time, so nothing repeats
         monkeypatch.setattr(processing, "download", self.download)
         monkeypatch.setattr(chapters, "get", self.get)
-        monkeypatch.setattr(captions, "ask", self.transcribe)
+        monkeypatch.setattr(transcriber.Endpoint, "transcribe", self.transcribe)
         monkeypatch.setattr(llm, "configured", lambda settings: self.model)
         self.hearing = None  # called while it is transcribed
         self.extras, self.transcribed, self.says = {}, 0, "word"
         self.settings = Settings(data_dir=tmp_path / "data", media_dir=tmp_path / "media", api_key="k",
-                                 background=False, whisper_url="http://whisper.test", llm="endpoint",
+                                 background=False, whisper_url="http://whisper.test",
+                                 whisper_model="w", llm="endpoint",
                                  llm_url="http://llm.test", llm_model="m")
         self.client = TestClient(create_app(self.settings), follow_redirects=False)
         self.client.post("/login", data={"key": "k"})
@@ -438,7 +440,7 @@ def test_captions_that_never_come_are_asked_for_only_so_often(env, monkeypatch):
     def fail(*args, **how):
         raise captions.CaptionError("the transcriber failed")
 
-    monkeypatch.setattr(captions, "ask", fail)
+    monkeypatch.setattr(transcriber.Endpoint, "transcribe", fail)
     env.turn_on(hold=True)
     env.process()
     now = time.time()

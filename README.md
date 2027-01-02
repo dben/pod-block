@@ -198,9 +198,8 @@ one:
 
 | | Set up | |
 | --- | --- | --- |
-| **pod-block's own** | run [`whisper/`](whisper/), set `PODBLOCK_WHISPER_URL` | On your CPU. Can letter each line by who says it. |
 | **OpenRouter** | paste an API key into the Account page, as the admin | Hosted: from about 1 cent an hour of audio. Each episode's whole audio leaves your server. |
-| **A Whisper you already run** | set `PODBLOCK_WHISPER_URL` and `PODBLOCK_WHISPER_MODEL` | Any server with OpenAI's transcription API, such as [speaches](https://speaches.ai). Other apps can share it: see [`whisper/README.md`](whisper/README.md#sharing-one-whisper-with-other-apps). |
+| **Your own Whisper** | set `PODBLOCK_WHISPER_URL` and `PODBLOCK_WHISPER_MODEL` | Any server with OpenAI's transcription API, such as [speaches](https://speaches.ai). Other apps can share it: see [`WEBAPP.md`](WEBAPP.md#a-whisper-of-your-own). |
 
 An app can fetch a new episode before its captions are made. **Keep new
 episodes out of the feeds until their captions are done**, in a show's
@@ -211,7 +210,7 @@ that leaves the ads out. With captions on, pod-block compares the two and
 cuts the speech the feed's transcript doesn't have. A checkbox in the show's
 Settings turns this off.
 
-![An episode's player with two lines of captions under it, each lettered by its speaker](docs/screenshots/captions.png)
+![An episode's player with two lines of captions under it](docs/screenshots/captions.png)
 
 ### 8. Ads found by reading (optional)
 
@@ -271,7 +270,6 @@ files and it lists what repeats. See [`CLI.md`](CLI.md).
 | [`WEBAPP.md`](WEBAPP.md) | the web app in full: settings, features, design, routes |
 | [`CLI.md`](CLI.md) | the command line |
 | [`deployment/README.md`](deployment/README.md) | running on Kubernetes |
-| [`whisper/README.md`](whisper/README.md) | the captions service |
 
 The screenshots show made-up podcasts with made-up audio.
 

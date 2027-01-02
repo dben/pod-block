@@ -65,7 +65,6 @@ def server(monkeypatch):
         return answer
 
     monkeypatch.setattr(transcriber.requests, "post", post)
-    monkeypatch.setattr(transcriber, "WAITS", (0.0, 0.0, 0.0))
     return found
 
 
@@ -85,6 +84,11 @@ def audio(tmp_path):
 def short_pieces(monkeypatch):
     monkeypatch.setattr(transcriber, "PIECE_SEC", 10)
     monkeypatch.setattr(transcriber, "SEAM_SEC", 5)
+
+
+@pytest.fixture
+def kept(tmp_path):
+    return transcriber.Kept(tmp_path)
 
 
 # ---- the audio -----------------------------------------------------------------------------------
@@ -111,9 +115,9 @@ def test_audio_as_long_as_a_piece_to_the_sample_is_split_and_what_isnt_audio_say
 
 # ---- asking --------------------------------------------------------------------------------------
 
-def test_a_local_server_is_sent_each_piece_and_its_times_are_moved(audio, short_pieces, server):
+def test_a_local_server_is_sent_each_piece_and_its_times_are_moved(audio, short_pieces, server, kept):
     ctx = Ctx()
-    found = transcriber.Endpoint("http://whisper.test/v1/", "some/model").transcribe(ctx, audio, "en", 25.0)
+    found = transcriber.Endpoint("http://whisper.test/v1/", "some/model").transcribe(ctx, audio, kept, "en", 25.0)
     assert len(server.asked) == 3
     ask = server.asked[0]
     assert ask["url"] == "http://whisper.test/v1/audio/transcriptions" and ask["headers"] is None
@@ -122,12 +126,12 @@ def test_a_local_server_is_sent_each_piece_and_its_times_are_moved(audio, short_
     assert ask["files"]["file"][1][:4] == b"fLaC"
     starts = [s["words"][0][0] for s in found["segments"]]
     assert starts[0] == 1.0 and 8.5 < starts[1] < 9.5 and 17 < starts[2] < 18
-    assert found["duration"] == 25.0 and found["language"] == "en" and found["speakers"] is None
+    assert found["duration"] == 25.0 and found["language"] == "en"
     assert ctx.steps == ["Transcribing"] and ctx.done[-1] == 1.0
 
 
-def test_openrouter_is_sent_json_and_told_who_to_ask_first(audio, server):
-    found = transcriber.Endpoint(openrouter.API, TURBO, KEY).transcribe(Ctx(), audio, None)
+def test_openrouter_is_sent_json_and_told_who_to_ask_first(audio, server, kept):
+    found = transcriber.Endpoint(openrouter.API, TURBO, KEY).transcribe(Ctx(), audio, kept, None)
     (ask,) = server.asked
     assert ask["url"] == "https://openrouter.ai/api/v1/audio/transcriptions"
     assert ask["headers"] == {"Authorization": f"Bearer {KEY}"} and "files" not in ask
@@ -138,19 +142,19 @@ def test_openrouter_is_sent_json_and_told_who_to_ask_first(audio, server):
     assert found["language"] == "en"  # it said "english"
 
 
-def test_other_hosted_servers_arent_sent_a_field_they_refuse(audio, server):
-    transcriber.Endpoint("https://api.groq.com/openai/v1", "whisper-large-v3", "k").transcribe(Ctx(), audio)
+def test_other_hosted_servers_arent_sent_a_field_they_refuse(audio, server, kept):
+    transcriber.Endpoint("https://api.groq.com/openai/v1", "whisper-large-v3", "k").transcribe(Ctx(), audio, kept)
     assert "vad_filter" not in server.asked[0]["data"]
 
 
-def test_a_busy_server_is_asked_again(audio, server):
+def test_a_busy_server_is_asked_again(audio, server, kept):
     server.answers = [Reply({"error": {"message": "slow down"}}, 429, {"Retry-After": "0"}),
                       transcriber.requests.ConnectionError("x"), Reply(None, 503), Reply(spoken("Hello."))]
-    assert transcriber.Endpoint("http://w/v1", "m").transcribe(Ctx(), audio)["segments"]
+    assert transcriber.Endpoint("http://w/v1", "m").transcribe(Ctx(), audio, kept)["segments"]
     assert len(server.asked) == 4
     server.answers = [Reply(None, 503)]
     with pytest.raises(captions.CaptionError, match="503"):
-        transcriber.Endpoint("http://w/v1", "m").transcribe(Ctx(), audio)
+        transcriber.Endpoint("http://w/v1", "other").transcribe(Ctx(), audio, kept)
     assert len(server.asked) == 4 + transcriber.TRIES
 
 
@@ -162,21 +166,21 @@ def test_a_busy_server_is_asked_again(audio, server):
     ("http://w/v1", Reply(None), "isn't a transcription"),
     ("http://w/v1", Reply({"text": "Hello."}), "doesn't say when"),
 ])
-def test_what_asking_again_wont_help_says_why_at_once(audio, server, url, reply, says):
+def test_what_asking_again_wont_help_says_why_at_once(audio, server, kept, url, reply, says):
     server.answers = [reply]
     with pytest.raises(captions.CaptionError, match=says) as failed:
-        transcriber.Endpoint(url, "m", KEY).transcribe(Ctx(), audio)
+        transcriber.Endpoint(url, "m", KEY).transcribe(Ctx(), audio, kept)
     assert len(server.asked) == 1 and KEY not in str(failed.value)
 
 
-def test_a_cancel_doesnt_wait_for_the_answer(audio, monkeypatch):
+def test_a_cancel_doesnt_wait_for_the_answer(audio, monkeypatch, kept):
     import threading
     answered = threading.Event()
     monkeypatch.setattr(transcriber.requests, "post", lambda *a, **k: answered.wait(30))
     ctx = Ctx()
     ctx.cancel = True
     with pytest.raises(jobs.Cancelled):
-        transcriber.Endpoint("http://w/v1", "m").transcribe(ctx, audio)
+        transcriber.Endpoint("http://w/v1", "m").transcribe(ctx, audio, kept)
     answered.set()
 
 
@@ -296,9 +300,10 @@ def test_which_transcriber_is_used(account, tmp_path, monkeypatch):
         monkeypatch.delenv(f"PODBLOCK_WHISPER_{name}", raising=False)
     settings = Settings.from_env(data_dir=tmp_path)
     assert not transcriber.ready(settings) and transcriber.endpoint(settings) is None
-    monkeypatch.setenv("PODBLOCK_WHISPER_URL", "http://whisper:9000/")
+    monkeypatch.setenv("PODBLOCK_WHISPER_URL", "http://whisper:8000/v1/")
     settings = Settings.from_env(data_dir=tmp_path)
-    assert transcriber.ready(settings) and transcriber.endpoint(settings) is None  # our own service
+    with pytest.raises(captions.CaptionError, match="PODBLOCK_WHISPER_MODEL"):
+        transcriber.endpoint(settings)
     monkeypatch.setenv("PODBLOCK_WHISPER_URL", "http://speaches:8000/v1")
     monkeypatch.setenv("PODBLOCK_WHISPER_MODEL", "some/whisper")
     monkeypatch.setenv("PODBLOCK_WHISPER_KEY", "hush")
@@ -315,21 +320,93 @@ def test_which_transcriber_is_used(account, tmp_path, monkeypatch):
     assert not transcriber.ready(settings)
 
 
-def test_a_captions_job_with_openrouter(account, db, tmp_path, audio, server):
+@pytest.fixture
+def job(account, db, tmp_path, audio):
+    """Runs the episode's captions job with OpenRouter, and says how it went."""
     openrouter.connect(tmp_path, KEY)
     settings = Settings(data_dir=tmp_path, media_dir=tmp_path / "media")
     db.execute("INSERT INTO podcasts (id, name, language) VALUES (1, 'Show', 'en-US')")
     db.execute("INSERT INTO episodes (id, guid, podcast_id, state, original_path, transcripts, duration) "
                "VALUES (1, 'ep-1', 1, 'ready', ?, '[]', 25)", (str(audio),))
     db.commit()
+
+    def run(force=False):
+        captions.queue(db, settings, [1], None, force=force)
+        return worker.run_job(settings, db, jobs.claim(db, kinds=(captions.KIND,)))
+
+    return run
+
+
+def test_a_captions_job_with_openrouter(job, db, server):
     server.answers = [Reply(spoken("Hello there. This is the show, and it has begun.", bare=True))]
-    assert captions.queue(db, settings, [1], None) == [1]
-    job = jobs.claim(db, kinds=(captions.KIND,))
-    assert worker.run_job(settings, db, job) == "done", db.execute("SELECT error FROM jobs").fetchone()[0]
+    assert job() == "done", db.execute("SELECT error FROM jobs").fetchone()[0]
     ep = db.execute("SELECT * FROM episodes WHERE id = 1").fetchone()
     assert server.asked[0]["json"]["language"] == "en"
     assert "Hello there. This is the\nshow, and it has begun." in chapters.read_file(chapters.transcripts(ep)[0])
     assert phrases.words(ep)[:2] == [(1.0, 1.5, "hello"), (1.5, 2.0, "there")]
+
+
+# ---- a job cut short ----------------------------------------------------------------------------------
+
+class Killed(BaseException):
+    """The container stopping: nothing in the job gets to tidy up after it."""
+
+
+def test_a_restart_carries_on_from_the_piece_it_was_on(job, db, server, short_pieces, tmp_path, monkeypatch):
+    pieces = tmp_path / transcriber.PIECES
+    said = [Reply(spoken(f"Piece {n}.")) for n in ("one", "two", "three")]
+    ask = transcriber.Endpoint._ask
+
+    def stops(self, *how):
+        if len(server.asked) == 2:
+            raise Killed
+        return ask(self, *how)
+
+    monkeypatch.setattr(transcriber.Endpoint, "_ask", stops)
+    server.answers = said[:2]
+    with pytest.raises(Killed):
+        job()
+    assert len(list(pieces.iterdir())) == 2
+    assert jobs.recover(db) == 1  # the new container puts it back in the queue
+
+    monkeypatch.setattr(transcriber.Endpoint, "_ask", ask)
+    server.answers = said[2:]
+    assert job() == "done" and len(server.asked) == 3  # only the third was left
+    ep = db.execute("SELECT * FROM episodes WHERE id = 1").fetchone()
+    assert [w for _, _, w in phrases.words(ep)] == ["piece", "one", "piece", "two", "piece", "three"]
+    starts = [a for a, _, w in phrases.words(ep) if w == "piece"]
+    assert starts[0] == 1.0 and 8.5 < starts[1] < 9.5 and 17 < starts[2] < 18
+    (row,) = db.execute("SELECT audio FROM timings WHERE step = 'captions.transcribe'").fetchall()
+    assert 8 < row["audio"] < 9  # the third piece alone, for the time it took
+
+    assert not list(pieces.iterdir())
+    assert job(force=True) == "done" and len(server.asked) == 6  # asked for again on purpose: all of it
+
+
+def test_a_failed_job_keeps_what_it_has_for_the_next_try(job, server, short_pieces):
+    server.answers = [Reply(spoken("One.")), Reply({}, 402)]
+    assert job() == "failed" and len(server.asked) == 2
+    server.answers = [Reply(spoken("Two."))]
+    assert job() == "done" and len(server.asked) == 4
+
+
+def test_kept_pieces_are_only_for_the_same_question_and_dont_pile_up(audio, server, kept, tmp_path):
+    def ask(model="m", language=None):
+        transcriber.Endpoint("http://w/v1", model).transcribe(Ctx(), audio, kept, language)
+        return len(server.asked)
+
+    assert [ask(), ask(), ask(model="other"), ask(language="fr"), ask()] == [1, 1, 2, 3, 3]
+    folder = tmp_path / transcriber.PIECES
+    for path in folder.iterdir():
+        path.write_text("")  # as a power cut can leave them
+    assert ask() == 4
+
+    written = max(path.stat().st_mtime for path in folder.iterdir())
+    transcriber.prune(tmp_path, now=written + transcriber.KEEP_SEC - 60)
+    assert len(list(folder.iterdir())) == 3
+    transcriber.prune(tmp_path, now=written + transcriber.KEEP_SEC)
+    assert not list(folder.iterdir())
+    transcriber.prune(tmp_path / "nowhere")
 
 
 # ---- the Account page ---------------------------------------------------------------------------------
@@ -369,10 +446,10 @@ def test_the_admin_adds_a_key_picks_a_model_and_takes_it_out(account, site):
     admin.post("/openrouter/settings", data={"model": "silly"})
     assert "have that model" in admin.get("/account").text
 
-    site.settings.whisper_url = "http://whisper:9000"
+    site.settings.whisper_url, site.settings.whisper_model = "http://whisper:8000/v1", "w"
     assert 'name="use"' in admin.get("/account").text
     admin.post("/openrouter/settings", data={"model": TURBO, "use": "server"})
-    assert transcriber.endpoint(site.settings) is None
+    assert transcriber.endpoint(site.settings).model == "w"
     admin.post("/openrouter/settings", data={"model": TURBO, "use": "openrouter"})
     assert transcriber.endpoint(site.settings).model == TURBO
     admin.post("/openrouter/disconnect")

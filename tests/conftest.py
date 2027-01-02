@@ -37,6 +37,5 @@ def audio_files(tmp_path_factory):
 @pytest.fixture(autouse=True)
 def quick_retries(monkeypatch):
     """The captions job's waits before asking the transcriber again, made short."""
-    from podblock.app import captions
-    monkeypatch.setattr(captions, "RETRY_AFTER", 0.0)
-    monkeypatch.setattr(captions, "BUSY_WAIT", (0.05, 0.1))
+    from podblock.app import transcriber
+    monkeypatch.setattr(transcriber, "WAITS", (0.0, 0.0, 0.0))

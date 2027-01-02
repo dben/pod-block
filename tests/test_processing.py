@@ -14,7 +14,17 @@ pytestmark = [pytest.mark.slow, pytest.mark.skipif(not shutil.which("ffmpeg"), r
 from fastapi.testclient import TestClient
 
 from fakes import AD, FILLER, JINGLE, SR, URL, FakeWeb, fake_audio, rss
-from podblock.app import accounts, chapters, following, jobs, library, media, private_feeds, processing, worker
+from podblock.app import (
+    accounts,
+    chapters,
+    following,
+    jobs,
+    library,
+    media,
+    private_feeds,
+    processing,
+    worker,
+)
 from podblock.app.config import Settings
 from podblock.app.db import connect
 from podblock.cut import probe
@@ -1309,7 +1319,7 @@ def test_the_home_page_shows_the_space_downloads_take(env):
 
 
 def test_a_download_queues_captions_and_a_missing_transcriber_fails_only_them(env):
-    env.settings.whisper_url = "http://127.0.0.1:9"  # nothing listens there
+    env.settings.whisper_url, env.settings.whisper_model = "http://127.0.0.1:9", "m"  # nothing listens there
     jobs.enqueue(env.db, "process", [env.ids["ep-5"]], None)
     worker.run_queue(env.settings)  # the download's group, then each one's captions
     rows = env.db.execute("SELECT kind, state, error FROM jobs ORDER BY id").fetchall()

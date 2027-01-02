@@ -44,9 +44,9 @@ class Settings:
     jobs: str = "process"  # where: a child process (`podblock worker`), threads of this one, or "none" (run
     #                        `podblock worker` yourself)
     workers: int = 1  # threads running jobs
-    caption_workers: int = 1  # threads running captions jobs: as many as the transcription service has replicas
-    whisper_url: str | None = None  # the transcription service (whisper/); when set, downloads get captions
-    whisper_model: str | None = None  # set when that is an OpenAI-compatible server instead: the model to ask for
+    caption_workers: int = 1  # threads running captions jobs: as many as the server can do
+    whisper_url: str | None = None  # an OpenAI-compatible server's, to /v1; set, downloads get captions
+    whisper_model: str | None = None  # the model to ask it for
     whisper_key: str | None = field(default=None, repr=False)
     llm: str | None = None  # the language model that reads captions for ads (reading.py): one of BACKENDS, or none
     llm_model: str | None = None  # its name; Codex has one of its own, and ChatGPT's is picked on the Account page
