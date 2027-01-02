@@ -79,45 +79,18 @@ its settings on GitHub.
 
 ## Optional: captions
 
-pod-block runs fine without this. To add captions to the private feeds, run
-the transcription service from [`whisper/`](../whisper/) beside it:
+pod-block runs fine without them. To add captions to the private feeds,
+either:
 
-```sh
-kubectl apply -k deployment/whisper/
-```
+- **OpenRouter**: paste an API key into the Account page, as the admin.
+- **Your own Whisper**: run a server with OpenAI's transcription API in the
+  cluster, then uncomment `PODBLOCK_WHISPER_URL` and `PODBLOCK_WHISPER_MODEL`
+  in `kustomization.yaml` and apply it again. See "A Whisper of your own" in
+  [`WEBAPP.md`](../WEBAPP.md#a-whisper-of-your-own).
 
-Then uncomment `PODBLOCK_WHISPER_URL` and `PODBLOCK_CAPTION_WORKERS` in
-`kustomization.yaml` and apply it again. From then on, each episode gets a
-captions job once it is cut. The episode goes into the feed straight away,
-and its captions follow when the job is done.
-
-Before you apply it, change these in `whisper/kustomization.yaml`:
-
-- **`WHISPER_THREADS`**: the cores it may use.
-- **`WHISPER_MODEL`**: `large-v3-turbo` takes about 0.4 of an episode's
-  length on 4 cores; `small` about half that, with more mistakes in names.
-- **`WHISPER_SPEAKERS`**: `true` also records who speaks when, for
-  `podblock speakers`. Adds about 0.17 of the episode's length.
-
-And in `whisper/whisper.yaml`:
-
-- **`replicas`**: episodes transcribed at once, one each. Keep
-  `PODBLOCK_CAPTION_WORKERS` the same.
-- **`storageClassName`**: one that can do ReadWriteMany, as the replicas
-  share the models volume. Without one, see the note above the volume.
-
-It is its own Deployment, Service and volume (`pod-block-whisper-models`,
-5 GiB, for the downloaded models), with its own labels, so it never mixes
-with pod-block's pods. Replicas spread across nodes where they can, and a
-stopping replica finishes its episode first (up to an hour). It runs as
-uid 1000 with a read-only root file system, like pod-block, and asks for 1
-CPU and 2 GiB, limited to 6 GiB. It only works hard while it transcribes. The image is `ghcr.io/dben/pod-block-whisper`,
-with the same tags as pod-block's. [`whisper/README.md`](../whisper/README.md)
-covers its settings, speed and speaker labels.
-
-To take it out again, comment out `PODBLOCK_WHISPER_URL`, apply, then
-`kubectl delete -k deployment/whisper/`. Captions already made stay, for a
-year after their episode's download is cleaned up.
+From then on, each episode gets a captions job once it is cut. The episode
+goes into the feed straight away, and its captions follow when the job is
+done.
 
 ## Backups
 

@@ -46,10 +46,7 @@ STEPS = {
     "chapters": ("Read chapters", None),
     "cut": ("Cut", None),
     "waveform": ("Draw the waveform", None),
-    "captions.upload": ("Send the audio", "bytes"),
-    "captions.wait": ("Wait for a transcriber", "tries"),
     "captions.transcribe": ("Transcribe", None),
-    "captions.speakers": ("Who speaks when", None),
     "read": ("Ask the model", "tokens"),
 }
 KINDS = {"process": "Download and cut", "recut": "Cut again", "edit": "Edits", "unlearn": "Forget filtered",

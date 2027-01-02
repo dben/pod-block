@@ -219,17 +219,15 @@ def feed_transcript(lines):
 
 
 def heard(lines, duration):
-    """What the transcriber would hear: every line, with a time for each word, and who said it."""
-    voices = {}
-    segments, turns = [], []
-    for a, b, who, text, _ in lines:
+    """What the transcriber would hear: every line, with a time for each word."""
+    segments = []
+    for a, b, _, text, _ in lines:
         words = text.split()
         step = (b - a) / len(words)
         segments.append({"start": round(a, 2), "end": round(b, 2), "text": " " + text,
                          "words": [[round(a + i * step, 2), round(a + (i + 1) * step, 2), " " + w]
                                    for i, w in enumerate(words)]})
-        turns.append([round(a, 2), round(b, 2), voices.setdefault(who, len(voices))])
-    return {"duration": round(duration, 2), "segments": segments, "speakers": turns}
+    return {"duration": round(duration, 2), "segments": segments}
 
 
 def build(show):

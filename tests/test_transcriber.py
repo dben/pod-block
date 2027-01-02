@@ -65,7 +65,6 @@ def server(monkeypatch):
         return answer
 
     monkeypatch.setattr(transcriber.requests, "post", post)
-    monkeypatch.setattr(transcriber, "WAITS", (0.0, 0.0, 0.0))
     return found
 
 
@@ -122,7 +121,7 @@ def test_a_local_server_is_sent_each_piece_and_its_times_are_moved(audio, short_
     assert ask["files"]["file"][1][:4] == b"fLaC"
     starts = [s["words"][0][0] for s in found["segments"]]
     assert starts[0] == 1.0 and 8.5 < starts[1] < 9.5 and 17 < starts[2] < 18
-    assert found["duration"] == 25.0 and found["language"] == "en" and found["speakers"] is None
+    assert found["duration"] == 25.0 and found["language"] == "en"
     assert ctx.steps == ["Transcribing"] and ctx.done[-1] == 1.0
 
 
@@ -296,9 +295,10 @@ def test_which_transcriber_is_used(account, tmp_path, monkeypatch):
         monkeypatch.delenv(f"PODBLOCK_WHISPER_{name}", raising=False)
     settings = Settings.from_env(data_dir=tmp_path)
     assert not transcriber.ready(settings) and transcriber.endpoint(settings) is None
-    monkeypatch.setenv("PODBLOCK_WHISPER_URL", "http://whisper:9000/")
+    monkeypatch.setenv("PODBLOCK_WHISPER_URL", "http://whisper:8000/v1/")
     settings = Settings.from_env(data_dir=tmp_path)
-    assert transcriber.ready(settings) and transcriber.endpoint(settings) is None  # our own service
+    with pytest.raises(captions.CaptionError, match="PODBLOCK_WHISPER_MODEL"):
+        transcriber.endpoint(settings)
     monkeypatch.setenv("PODBLOCK_WHISPER_URL", "http://speaches:8000/v1")
     monkeypatch.setenv("PODBLOCK_WHISPER_MODEL", "some/whisper")
     monkeypatch.setenv("PODBLOCK_WHISPER_KEY", "hush")
@@ -369,10 +369,10 @@ def test_the_admin_adds_a_key_picks_a_model_and_takes_it_out(account, site):
     admin.post("/openrouter/settings", data={"model": "silly"})
     assert "have that model" in admin.get("/account").text
 
-    site.settings.whisper_url = "http://whisper:9000"
+    site.settings.whisper_url, site.settings.whisper_model = "http://whisper:8000/v1", "w"
     assert 'name="use"' in admin.get("/account").text
     admin.post("/openrouter/settings", data={"model": TURBO, "use": "server"})
-    assert transcriber.endpoint(site.settings) is None
+    assert transcriber.endpoint(site.settings).model == "w"
     admin.post("/openrouter/settings", data={"model": TURBO, "use": "openrouter"})
     assert transcriber.endpoint(site.settings).model == TURBO
     admin.post("/openrouter/disconnect")

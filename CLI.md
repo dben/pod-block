@@ -32,7 +32,6 @@ podblock report --feed "$FEED"        # repeated sections in the newest episode
 | `breaks [EPISODE_ID...]` | Ad breaks found in stored episodes. |
 | `show ID` | Where a block occurs. |
 | `ads EPISODE_ID...` | A test: ask a language model which parts of an episode's captions are ads, and compare them with what is cut (see "Ads by reading" below). Changes nothing. |
-| `speakers EPISODE_ID [--threshold T] [--count N]` | Who speaks when in an episode, beside its repeats: the turns saved with its captions, or, given options, asked of the transcription service (`--whisper URL`, else `$PODBLOCK_WHISPER_URL`). See `whisper/README.md`. |
 | `type ID TYPE` | Set a block's type by hand (see "Blocks" in `HOW-IT-WORKS.md`). `auto` hands it back to automatic tagging. |
 | `label ID TEXT` | Give a block a name. |
 | `export ID [-o file.mp3]` | Cut a block out of its source episode, to listen to it. |

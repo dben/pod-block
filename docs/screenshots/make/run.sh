@@ -16,7 +16,8 @@ python3 "$here/transcriber.py" "$work/site" > "$work/transcriber.log" 2>&1 &
 transcriber=$!
 (cd "$repo" && NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost \
   PODBLOCK_DATA_DIR="$work/data" PODBLOCK_API_KEY=demo-key-for-screenshots PODBLOCK_WORKERS=3 \
-  PODBLOCK_PUBLIC_URL=https://pods.example.com PODBLOCK_WHISPER_URL=http://127.0.0.1:9000 \
+  PODBLOCK_PUBLIC_URL=https://pods.example.com PODBLOCK_WHISPER_URL=http://127.0.0.1:9000/v1 \
+  PODBLOCK_WHISPER_MODEL=script \
   exec uv run podblock serve --port 8000) > "$work/app.log" 2>&1 &
 app=$!
 trap 'kill $site $transcriber $app 2>/dev/null' EXIT

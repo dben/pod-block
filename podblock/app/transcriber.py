@@ -1,22 +1,16 @@
-"""Which Whisper makes the captions (captions.py), and asking one that speaks OpenAI's API.
+"""Which Whisper makes the captions (captions.py), and asking it. Both kinds speak OpenAI's transcription API:
 
-There are three:
-
-- pod-block's own service (`whisper/`), at `PODBLOCK_WHISPER_URL`. It takes a
-  whole episode and streams back what it hears (`captions.ask`), and can say
-  who speaks when.
-- Any OpenAI-compatible server (speaches, say): the same variable, with
+- Any OpenAI-compatible server (speaches, say), at `PODBLOCK_WHISPER_URL`, with
   `PODBLOCK_WHISPER_MODEL` to name the model to ask it for. Other apps can
   share it, as it is asked for a few minutes of audio at a time.
 - OpenRouter, with the key on the Account page (openrouter.py). Once there is
-  one it is used in place of the others, unless that page says not to.
+  one it is used in place of the other, unless that page says not to.
 
-`Endpoint` asks the last two. They take a limited amount of audio at a time, so
-an episode goes in pieces, split where it is quietest for a word not to be cut
-in two, as FLAC: small, and exact to the sample, where MP3 can add a few
-hundredths of a second. What comes back differs: words with or without their
-spaces and punctuation, in one list or under each segment. `_heard` makes them
-what our own service gives.
+They take a limited amount of audio at a time, so an episode goes in pieces,
+split where it is quietest for a word not to be cut in two, as FLAC: small, and
+exact to the sample, where MP3 can add a few hundredths of a second. What comes
+back differs: words with or without their spaces and punctuation, in one list
+or under each segment. `_heard` makes them the same.
 """
 
 from __future__ import annotations
@@ -73,11 +67,14 @@ def ready(settings: Settings) -> bool:
 
 
 def endpoint(settings: Settings) -> Endpoint | None:
-    """The OpenAI-compatible one to ask, or None for our own service (or nothing: see `ready`)."""
+    """The one to ask, or None when there is none."""
     found = openrouter.status(settings.data_dir)
     if found["captions"]:
         return Endpoint(openrouter.API, found["model"], openrouter.key(settings.data_dir))
-    if settings.whisper_url and settings.whisper_model:
+    if settings.whisper_url:
+        if not settings.whisper_model:
+            raise CaptionError("PODBLOCK_WHISPER_MODEL isn't set: the model to ask the server at "
+                               "PODBLOCK_WHISPER_URL for")
         return Endpoint(settings.whisper_url, settings.whisper_model, settings.whisper_key)
     return None
 
@@ -104,9 +101,9 @@ class Endpoint:
 
     def transcribe(self, ctx, audio: Path, language: str | None = None, length: float | None = None,
                    timer: Timer | None = None) -> dict:
-        """What is heard in the audio, as `captions.ask` gives it. `length` is how long it is, if known, to say
-        how far through it is."""
-        found: dict = {"language": None, "duration": 0.0, "segments": [], "speakers": None, "options": None}
+        """What is heard in the audio: {language, duration, segments}, each segment with its start, end, text and
+        words, as [start, end, word]. `length` is how long the audio is, if known, to say how far through it is."""
+        found: dict = {"language": None, "duration": 0.0, "segments": []}
         language = language if language and len(language) == 2 else None  # all these servers take
         took = 0.0
         ctx.step("Transcribing")
@@ -259,7 +256,7 @@ def _language(said: object) -> str | None:
 
 
 def _heard(answer: dict, start: float, length: float) -> list[dict]:
-    """An answer's segments as our own service gives them, moved to where the piece starts in the episode. With
+    """An answer's segments as `transcribe` gives them, moved to where the piece starts in the episode. With
     words, they come as one segment for the piece: captions are split by the words alone."""
     segments = [s for s in answer.get("segments") or [] if str(s.get("text") or "").strip() and not _made_up(s)]
     words = answer.get("words") or [w for s in segments for w in s.get("words") or []]

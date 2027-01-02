@@ -8,7 +8,7 @@ becomes `expired`: its metadata, report and timeline marks stay, so it can be
 downloaded again and cut the same way. An episode any user keeps never
 expires.
 
-Captions made by the transcription service (captions.py) stay too, for
+Captions pod-block made (captions.py) stay too, for
 CAPTIONS_DAYS: they are small and slow to make, and the next download uses
 them again instead of transcribing it once more, if it is the same file
 (processing.py's `_new_download`, which also drops the fingerprint and hand
