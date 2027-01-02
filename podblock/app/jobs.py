@@ -94,7 +94,7 @@ def enqueue_task(db: sqlite3.Connection, kind: str, user_id: int | None, payload
 def claim(db: sqlite3.Connection, kinds: tuple[str, ...] | None = None, besides: tuple[str, ...] = ()
           ) -> sqlite3.Row | None:
     """Prefer first downloads over background updates, then claim the oldest eligible job.
-    Hold its episode until completion. Return None when there is none. Only jobs of `kinds`, when given, and none of `besides`."""
+    Hold its episode until completion. Return None if idle. Only jobs of `kinds`, when given, and none of `besides`."""
     which, of = "", (*(kinds or ()), *besides)
     if kinds is not None:
         which += f" AND kind IN ({', '.join('?' * len(kinds))})"
